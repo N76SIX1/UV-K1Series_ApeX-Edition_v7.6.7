@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "Debug")
 endif()
 
-set(CMAKE_PROJECT_NAME f4hwn)
+set(CMAKE_PROJECT_NAME n7six)
 
 # Enable compile command to ease indexing with e.g. clangd
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
@@ -34,12 +34,12 @@ if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     endif()
 endif()
 
-if(ENABLE_FEAT_F4HWN)
+if(ENABLE_FEAT_N7SIX)
     if(NOT AUTHOR_STRING_1)
         set(AUTHOR_STRING_1 "EGZUMER")
     endif()
     if(NOT AUTHOR_STRING_2)
-        set(AUTHOR_STRING_2 "F4HWN")
+        set(AUTHOR_STRING_2 "N7SIX")
     endif()
     if(NOT VERSION_STRING_1)
         set(VERSION_STRING_1 "v0.22")
@@ -71,7 +71,16 @@ else()
     set(EXE_NAME "firmware")
 endif()
 
+if(NOT FIRMWARE_PACKAGE_NAME)
+    if(ENABLE_FEAT_N7SIX)
+        set(FIRMWARE_PACKAGE_NAME "n7six.ApeX-k1.${VERSION_STRING_2}")
+    else()
+        set(FIRMWARE_PACKAGE_NAME "${EXE_NAME}.${VERSION_STRING}")
+    endif()
+endif()
+
 message("EXE_NAME = " ${EXE_NAME})
+message("FIRMWARE_PACKAGE_NAME = " ${FIRMWARE_PACKAGE_NAME})
 
 add_executable(${EXE_NAME})
 
@@ -89,11 +98,12 @@ if(ENABLE_LTO)
     target_compile_options(${EXE_NAME} PRIVATE -flto=auto)
 endif()
 
-# Generate map file
-target_link_options(${EXE_NAME} PRIVATE "-Wl,-Map=${EXE_NAME}.map")
+# Generate map file using the firmware package file name
+set_target_properties(${EXE_NAME} PROPERTIES OUTPUT_NAME ${FIRMWARE_PACKAGE_NAME})
+target_link_options(${EXE_NAME} PRIVATE "-Wl,-Map=${FIRMWARE_PACKAGE_NAME}.map")
 
 # Add the map file to the list of files to be removed with 'clean' target
-set_target_properties(${EXE_NAME} PROPERTIES ADDITIONAL_CLEAN_FILES ${EXE_NAME}.map)
+set_target_properties(${EXE_NAME} PROPERTIES ADDITIONAL_CLEAN_FILES ${FIRMWARE_PACKAGE_NAME}.map)
 
 # Force linker to ignore RWX segment warning even if cache exists
 target_link_options(${EXE_NAME} PRIVATE -Wl,--no-warn-rwx-segment)
@@ -102,25 +112,18 @@ target_link_options(${EXE_NAME} PRIVATE -Wl,--no-warn-rwx-segment)
 #  Post build processing
 #
 
-# Generate .bin file
+# Generate .bin and .hex files in the build directory using the package filename
 add_custom_command(
     TARGET ${EXE_NAME}
     POST_BUILD
-    COMMAND ${CMAKE_OBJCOPY} -O binary ${EXE_NAME}.elf ${EXE_NAME}.bin
-    COMMENT "Generating .bin file"
-)
-
-# Generate .hex file
-add_custom_command(
-    TARGET ${EXE_NAME}
-    POST_BUILD
-    COMMAND ${CMAKE_OBJCOPY} -O ihex ${EXE_NAME}.elf ${EXE_NAME}.hex
-    COMMENT "Generating .hex file"
+    COMMAND ${CMAKE_OBJCOPY} -O binary ${FIRMWARE_PACKAGE_NAME}.elf ${CMAKE_BINARY_DIR}/${FIRMWARE_PACKAGE_NAME}.bin
+    COMMAND ${CMAKE_OBJCOPY} -O ihex ${FIRMWARE_PACKAGE_NAME}.elf ${CMAKE_BINARY_DIR}/${FIRMWARE_PACKAGE_NAME}.hex
+    COMMENT "Generating firmware outputs in build directory"
 )
 
 # Pack
-# TODO: Incorparate venv?
-# if(ENABLE_FEAT_F4HWN)
+# TODO: Incorporate venv?
+# if(ENABLE_FEAT_N7SIX)
 #     add_custom_command(
 #         TARGET ${EXE_NAME}
 #         POST_BUILD
