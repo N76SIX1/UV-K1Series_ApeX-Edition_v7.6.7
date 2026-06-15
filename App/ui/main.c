@@ -1935,6 +1935,17 @@ void UI_DisplayMain(void)
 #endif
                 if (code_type < ARRAY_SIZE(code_list))
                     s = code_list[code_type];
+                
+                // Replace "CT" with "TONE" or "TSQL" based on TX/RX CTCSS configuration
+                if (code_type == 1) { // CTCSS
+                    const bool tx_has_ctcss = vfoInfo->pTX->CodeType == 1;
+                    const bool rx_has_ctcss = vfoInfo->pRX->CodeType == 1;
+                    if (tx_has_ctcss && rx_has_ctcss) {
+                        s = "TSQL"; // Both TX and RX CTCSS enabled
+                    } else if (tx_has_ctcss) {
+                        s = "TONE"; // Only TX CTCSS enabled
+                    }
+                }
 #ifdef ENABLE_FEAT_N7SIX
                 if(gCurrentFunction != FUNCTION_TRANSMIT || activeTxVFO != vfo_num)
                     t = gModulationStr[mod];
