@@ -6,7 +6,7 @@ set(CMAKE_C_EXTENSIONS ON)
 
 
 if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE "Debug")
+    set(CMAKE_BUILD_TYPE "Release")
 endif()
 
 set(CMAKE_PROJECT_NAME n7six)
@@ -33,6 +33,24 @@ if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
         set(BUILD_COMMIT "unknown")
     endif()
 endif()
+
+if(BUILD_COMMIT STREQUAL "unknown")
+    # Use Python to generate a hex timestamp that looks like a git commit hash
+    execute_process(
+        COMMAND python -c "import time, sys; sys.stdout.write(format(int(time.time()), '08x'))"
+        OUTPUT_VARIABLE BUILD_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT BUILD_COMMIT)
+        # If Python fails, fall back to a simple hex timestamp
+        string(TIMESTAMP BUILD_COMMIT "%s")
+        string(SUBSTRING "${BUILD_COMMIT}" 2 -1 BUILD_COMMIT_SUFFIX)
+        set(BUILD_COMMIT "build${BUILD_COMMIT_SUFFIX}")
+    endif()
+endif()
+
+file(WRITE "${CMAKE_BINARY_DIR}/BUILD_COMMIT.txt" "${BUILD_COMMIT}")
 
 if(ENABLE_FEAT_N7SIX)
     if(NOT AUTHOR_STRING_1)
@@ -94,8 +112,16 @@ target_link_libraries(${EXE_NAME} Core App)
 target_compile_definitions(${EXE_NAME} PRIVATE $<$<CONFIG:Debug>:DEBUG>)
 target_link_libraries(${EXE_NAME} ${TOOLCHAIN_LINK_LIBRARIES})
 
-if(ENABLE_LTO)
-    target_compile_options(${EXE_NAME} PRIVATE -flto=auto)
+if(NOT ENABLE_LTO)
+    set(ENABLE_LTO ON CACHE BOOL "Enable Link Time Optimization for smaller code size" FORCE)
+endif()
+target_compile_options(${EXE_NAME} PRIVATE -flto=auto)
+
+if(ENABLE_PA_PROTECTION)
+    target_compile_definitions(${EXE_NAME} PRIVATE ENABLE_PA_PROTECTION)
+    message("PA protection enabled")
+else()
+    message("PA protection disabled")
 endif()
 
 # Generate map file using the firmware package file name

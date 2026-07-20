@@ -9,7 +9,7 @@
             "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "ENABLE_LTO": false,
+                "ENABLE_LTO": true,
                 "ENABLE_FMRADIO": false,
                 "ENABLE_UART": true,
                 "ENABLE_USB": true,
@@ -47,7 +47,7 @@
                 "ENABLE_REGA": false,
                 "ENABLE_EXTRA_UART_CMD": false,
                 "ENABLE_FEAT_N7SIX": true,
-                "ENABLE_FEAT_N7SIX_GAME": false,
+                "ENABLE_FEAT_N7SIX_CW": false,
                 "ENABLE_FEAT_N7SIX_SCREENSHOT": false,
                 "ENABLE_FEAT_N7SIX_SPECTRUM": true,
                 "ENABLE_FEAT_N7SIX_RX_TX_TIMER": true,
@@ -78,8 +78,9 @@
                 "ENABLE_AGC_SHOW_DATA": false,
                 "ENABLE_UART_RW_BK_REGS": false,
                 "ENABLE_SWD": false,
+                "ENABLE_PA_PROTECTION": false,
                 "VERSION_STRING_1": "v0.22",
-                "VERSION_STRING_2": "v7.6.8"
+                "VERSION_STRING_2": "v7.6.9"
             }
         },
         {
@@ -99,7 +100,7 @@
                 "ENABLE_VOX": false,
                 "ENABLE_AIRCOPY": true,
                 "ENABLE_FEAT_N7SIX_SCREENSHOT": true,
-                "ENABLE_FEAT_N7SIX_GAME": false,
+                "ENABLE_FEAT_N7SIX_CW": false,
                 "ENABLE_FEAT_N7SIX_PMR": true,
                 "ENABLE_FEAT_N7SIX_GMRS_FRS_MURS": true,
                 "ENABLE_FEAT_N7SIX_RESCUE_OPS": false,
@@ -116,7 +117,7 @@
                 "ENABLE_VOX": true,
                 "ENABLE_AIRCOPY": true,
                 "ENABLE_FEAT_N7SIX_SCREENSHOT": true,
-                "ENABLE_FEAT_N7SIX_GAME": false,
+                "ENABLE_FEAT_N7SIX_CW": false,
                 "ENABLE_FEAT_N7SIX_PMR": true,
                 "ENABLE_FEAT_N7SIX_GMRS_FRS_MURS": true,
                 "ENABLE_FEAT_N7SIX_RESCUE_OPS": false,
@@ -133,7 +134,7 @@
                 "ENABLE_VOX": false,
                 "ENABLE_AIRCOPY": false,
                 "ENABLE_FEAT_N7SIX_SCREENSHOT": false,
-                "ENABLE_FEAT_N7SIX_GAME": false,
+                "ENABLE_FEAT_N7SIX_CW": false,
                 "ENABLE_FEAT_N7SIX_SPECTRUM": false,
                 "ENABLE_FEAT_N7SIX_PMR": true,
                 "ENABLE_FEAT_N7SIX_GMRS_FRS_MURS": true,
@@ -157,7 +158,7 @@
                 "ENABLE_VOX": true,
                 "ENABLE_AIRCOPY": true,
                 "ENABLE_FEAT_N7SIX_SCREENSHOT": true,
-                "ENABLE_FEAT_N7SIX_GAME": false,
+                "ENABLE_FEAT_N7SIX_CW": true,
                 "ENABLE_FEAT_N7SIX_PMR": true,
                 "ENABLE_FEAT_N7SIX_GMRS_FRS_MURS": true,
                 "ENABLE_NOAA": true,
@@ -175,7 +176,7 @@
                 "ENABLE_VOX": false,
                 "ENABLE_AIRCOPY": true,
                 "ENABLE_FEAT_N7SIX_SCREENSHOT": true,
-                "ENABLE_FEAT_N7SIX_GAME": true,
+                "ENABLE_FEAT_N7SIX_CW": true,
                 "ENABLE_FEAT_N7SIX_PMR": true,
                 "ENABLE_FEAT_N7SIX_GMRS_FRS_MURS": true,
                 "ENABLE_FEAT_N7SIX_RESCUE_OPS": false,
@@ -192,7 +193,7 @@
                 "ENABLE_VOX": true,
                 "ENABLE_AIRCOPY": true,
                 "ENABLE_FEAT_N7SIX_SCREENSHOT": true,
-                "ENABLE_FEAT_N7SIX_GAME": true,
+                "ENABLE_FEAT_N7SIX_CW": true,
                 "ENABLE_FEAT_N7SIX_PMR": true,
                 "ENABLE_FEAT_N7SIX_GMRS_FRS_MURS": true,
                 "ENABLE_FEAT_N7SIX_RESCUE_OPS": true,
@@ -208,9 +209,10 @@
                 "ENABLE_FEAT_N7SIX_MEM": true,
                 "ENABLE_FEAT_N7SIX_LOGO": true,
                 "ENABLE_FEAT_N7SIX_LOGO_SAV": true,
+                "ENABLE_PA_PROTECTION": true,
                 "ENABLE_SWD": true,
                 "EDITION_STRING": "ApeX",
-                "TARGET": "n7six.ApeX-k1.v7.6.8"
+                "TARGET": "n7six.ApeX-k1.v7.6.9"
             }
         }
     ],

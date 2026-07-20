@@ -230,9 +230,9 @@ uint8_t           gKeyLockCountdown;
 uint8_t           gRTTECountdown_10ms;
 bool              bIsInLockScreen;
 uint8_t           gUpdateStatus;
-uint8_t           gFoundCTCSS;
-uint8_t           gFoundCDCSS;
-bool              gEndOfRxDetectedMaybe;
+volatile uint8_t  gFoundCTCSS;
+volatile uint8_t  gFoundCDCSS;
+volatile bool     gEndOfRxDetectedMaybe;
 
 int16_t           gVFO_RSSI[2];
 uint8_t           gVFO_RSSI_bar_level[2];
@@ -269,17 +269,17 @@ bool              gFlagRefreshSetting;
 #ifdef ENABLE_FMRADIO
     bool          gFlagSaveFM;
 #endif
-bool              g_CDCSS_Lost;
-uint8_t           gCDCSSCodeType;
-bool              g_CTCSS_Lost;
-bool              g_CxCSS_TAIL_Found;
+volatile bool     g_CDCSS_Lost;
+volatile uint8_t  gCDCSSCodeType;
+volatile bool     g_CTCSS_Lost;
+volatile bool     g_CxCSS_TAIL_Found;
 #ifdef ENABLE_VOX
-    bool          g_VOX_Lost;
+    volatile bool     g_VOX_Lost;
     bool          gVOX_NoiseDetected;
     uint16_t      gVoxResumeCountdown;
     uint16_t      gVoxPauseCountdown;
 #endif
-bool              g_SquelchLost;
+volatile bool     g_SquelchLost;
 
 volatile uint16_t gFlashLightBlinkCounter;
 
@@ -298,7 +298,7 @@ uint8_t           gPttDebounceCounter;
 uint8_t           gMenuListCount;
 uint8_t           gBackup_CROSS_BAND_RX_TX;
 uint8_t           gScanDelay_10ms;
-uint8_t           gFSKWriteIndex;
+volatile uint8_t  gFSKWriteIndex;
 
 #ifdef ENABLE_NOAA
     bool          gIsNoaaMode;

@@ -28,6 +28,8 @@
 #include "driver/py25q16.h"
 #include "driver/gpio.h"
 #include "driver/system.h"
+#include "driver/systick.h"
+
 #include "frequencies.h"
 #include "functions.h"
 #include "helper/battery.h"
@@ -36,9 +38,11 @@
 #include "settings.h"
 #include "ui/menu.h"
 
-VFO_Info_t    *gTxVfo;
-VFO_Info_t    *gRxVfo;
-VFO_Info_t    *gCurrentVfo;
+// FIX #11: Initialize VFO pointers to safe defaults
+// Prevents NULL pointer dereference if EEPROM initialization fails
+VFO_Info_t    *gTxVfo = NULL;
+VFO_Info_t    *gRxVfo = NULL;
+VFO_Info_t    *gCurrentVfo = NULL;
 DCS_CodeType_t gCurrentCodeType;
 VfoState_t     VfoState[2];
 
@@ -720,6 +724,10 @@ static void RADIO_SelectCurrentVfo(void)
 
 void RADIO_SelectVfos(void)
 {
+    // FIX #11: Validate VFO indices before dereferencing pointers
+    if (gEeprom.TX_VFO > 1) gEeprom.TX_VFO = 0;
+    if (gEeprom.RX_VFO > 1) gEeprom.RX_VFO = 0;
+
     // if crossband without DW is used then RX_VFO is the opposite to the TX_VFO
     gEeprom.RX_VFO = (gEeprom.CROSS_BAND_RX_TX == CROSS_BAND_OFF || gEeprom.DUAL_WATCH != DUAL_WATCH_OFF) ? gEeprom.TX_VFO : !gEeprom.TX_VFO;
 
@@ -737,6 +745,13 @@ BK4819_FilterBandwidth_t RADIO_GetAMFilterBandwidth(const VFO_Info_t *pVfo)
 
 void RADIO_SetupRegisters(bool switchToForeground)
 {
+    // FIX #11: NULL pointer safety for VFO pointers
+    if (gRxVfo == NULL || gTxVfo == NULL || gCurrentVfo == NULL)
+    {
+        RADIO_SelectVfos();
+        if (gRxVfo == NULL) return;
+    }
+
     BK4819_FilterBandwidth_t Bandwidth = gRxVfo->CHANNEL_BANDWIDTH;
 
     #ifdef ENABLE_FEAT_N7SIX_NARROWER
@@ -1281,15 +1296,6 @@ void RADIO_PrepareTX(void)
 
         gTxTimerCountdown_500ms = ((gEeprom.TX_TIMEOUT_TIMER + 1) * 5) * 2;
 
-        /*
-        if (gEeprom.TX_TIMEOUT_TIMER == 0)
-            gTxTimerCountdown_500ms = 60;   // 30 sec
-        else if (gEeprom.TX_TIMEOUT_TIMER < (ARRAY_SIZE(gSubMenu_TOT) - 1))
-            gTxTimerCountdown_500ms = 120 * gEeprom.TX_TIMEOUT_TIMER;  // minutes
-        else
-            gTxTimerCountdown_500ms = 120 * 15;  // 15 minutes
-        */
-
 #ifdef ENABLE_FEAT_N7SIX 
         gTxTimerCountdownAlert_500ms = gTxTimerCountdown_500ms;
 #endif
@@ -1328,7 +1334,7 @@ void RADIO_SendCssTail(void)
 
 void RADIO_SendEndOfTransmission(void)
 {
-    BK4819_PlayRoger();
+    BK4819_PlayRoger(BK4819_FILTER_BW_NARROW);
     DTMF_SendEndOfTransmission();
 
     // send the CTCSS/DCS tail tone - allows the receivers to mute the usual FM squelch tail/crash
@@ -1344,4 +1350,52 @@ void RADIO_PrepareCssTX(void)
 
     RADIO_SendCssTail();
     RADIO_SetupRegisters(true);
+}
+
+/**
+ * @brief Centralized audio path control with pop-suppression sequencing.
+ *
+ * Entry:  Enable AF DAC + AF bit first, let settle, then unmute speaker.
+ * Exit:   Disable AF DAC + AF bit first, let transient decay, then mute speaker.
+ *
+ * This is the single function all features (spectrum, scanner, etc.) should
+ * use to avoid duplicating pop-suppression logic.  Modeled after the K5
+ * architecture where APP_StartListening() provides the same guarantee.
+ */
+void RADIO_SetAudioPath(bool on)
+{
+    if (on)
+    {
+        // 1. Enable AF DAC + AF bit first (audio source)
+        uint32_t reg30 = BK4819_ReadRegister(BK4819_REG_30);
+        reg30 |= (1u << 9);
+        BK4819_WriteRegister(BK4819_REG_30, reg30);
+
+        uint16_t reg47 = BK4819_ReadRegister(BK4819_REG_47);
+        reg47 |= (1u << 8);
+        BK4819_WriteRegister(BK4819_REG_47, reg47);
+
+        // 2. Let the DAC output settle
+        SYSTICK_DelayUs(500);
+
+        // 3. Then unmute the speaker audio path
+        AUDIO_AudioPathOn();
+    }
+    else
+    {
+        // 1. Mute the speaker audio path first (clean cutoff)
+        AUDIO_AudioPathOff();
+
+        // 2. Wait for the mute transistor to settle
+        SYSTICK_DelayUs(500);
+
+        // 3. Then disable AF DAC + AF bit (transients are inaudible with speaker off)
+        uint32_t reg30 = BK4819_ReadRegister(BK4819_REG_30);
+        reg30 &= ~(1u << 9);
+        BK4819_WriteRegister(BK4819_REG_30, reg30);
+
+        uint16_t reg47 = BK4819_ReadRegister(BK4819_REG_47);
+        reg47 &= ~(1u << 8);
+        BK4819_WriteRegister(BK4819_REG_47, reg47);
+    }
 }

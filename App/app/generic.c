@@ -166,8 +166,9 @@ void GENERIC_Key_PTT(bool bKeyPressed)
         if (gDTMF_InputBox_Index == 0 && gDTMF_PreviousIndex > 0)
             gDTMF_InputBox_Index = gDTMF_PreviousIndex;           // use the previous DTMF string
 
-        if (gDTMF_InputBox_Index < sizeof(gDTMF_InputBox))
-            gDTMF_InputBox[gDTMF_InputBox_Index] = 0;             // NULL term the string
+        if (gDTMF_InputBox_Index >= sizeof(gDTMF_InputBox))
+            gDTMF_InputBox_Index = sizeof(gDTMF_InputBox) - 1;
+        gDTMF_InputBox[gDTMF_InputBox_Index] = '\0';             // NULL term the string
 
 #ifdef ENABLE_DTMF_CALLING
         // append our DTMF ID to the inputted DTMF code -
@@ -181,11 +182,9 @@ void GENERIC_Key_PTT(bool bKeyPressed)
 #endif
         // remember the DTMF string
         gDTMF_PreviousIndex = gDTMF_InputBox_Index;
-        strcpy(gDTMF_String, gDTMF_InputBox);
-        gDTMF_ReplyState = DTMF_REPLY_ANI;
+        strncpy(gDTMF_String, gDTMF_InputBox, sizeof(gDTMF_String) - 1);
+        gDTMF_String[sizeof(gDTMF_String) - 1] = '\0';
     }
-
-    DTMF_clear_input_box();
 
 start_tx:
     // request start TX

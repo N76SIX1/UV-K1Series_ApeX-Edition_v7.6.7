@@ -25,6 +25,23 @@
 #include "radio.h"
 #include <driver/backlight.h>
 
+// PY25Q16 SPI flash virtual EEPROM address mapping
+// (see App/documentation/EEPROM_ARCHITECTURE.md for full map)
+#define EEPROM_ADDR_GENERAL_SETTINGS   0x00A000u  // General settings (8 bytes)
+#define EEPROM_ADDR_SETTINGS_MIRROR    0x00A010u  // Mirror/backup of general settings (8 bytes)
+#define EEPROM_ADDR_FM_SETTINGS        0x00A020u  // FM settings (4 bytes)
+#define EEPROM_ADDR_FM_CHANNELS        0x00A028u  // FM memory channels (128 bytes)
+#define EEPROM_ADDR_EXTENDED_SETTINGS  0x00A0A8u  // Extended settings (128 bytes)
+#define EEPROM_ADDR_BATTERY_CALIB      0x00A0B9u  // Battery calibration (7 bytes)
+#define EEPROM_ADDR_LOGO_LINES         0x00A0C8u  // Logo/display lines (32 bytes)
+#define EEPROM_ADDR_WELCOME0           0x00A0C8u  // Welcome string 0 (16 bytes, alias)
+#define EEPROM_ADDR_WELCOME1           0x00A0D8u  // Welcome string 1 (16 bytes)
+#define EEPROM_ADDR_SCAN_LIST          0x00A130u  // Scan list settings (8 bytes)
+#define EEPROM_ADDR_F_LOCK             0x00A150u  // Frequency lock settings (8 bytes)
+#define EEPROM_ADDR_N7SIX_STATE        0x00A158u  // N7SIX custom state (8 bytes)
+#define EEPROM_ADDR_DISPLAY_STATE      0x00A158u  // Display state (alias for N7SIX_STATE)
+#define EEPROM_ADDR_VERSION            0x00A160u  // Version/build string (16 bytes)
+
 enum POWER_OnDisplayMode_t {
 #ifdef ENABLE_FEAT_N7SIX
     POWER_ON_DISPLAY_MODE_ALL,
@@ -308,6 +325,28 @@ typedef struct {
 #ifdef ENABLE_RSSI_BAR
     uint8_t               S0_LEVEL;
     uint8_t               S9_LEVEL;
+#endif
+#ifdef ENABLE_FEAT_N7SIX_CW
+    uint8_t               CW_KEY_INPUT;
+    uint8_t               CW_KEYER_MODE;
+    uint8_t               CW_KEY_WPM;
+    uint8_t               field_cw_0x9d;
+    uint8_t               CW_MESSAGE_REPEAT_DELAY;
+    uint16_t              CW_ADC_CABLE_20K;
+    uint16_t              CW_ADC_CABLE_10K;
+    uint16_t              CW_ADC_MAX;
+    uint8_t               CW_ADC_RANGE_LIMIT;
+    uint8_t               CW_ADC_GLITCH_GUARDBAND;
+    uint8_t               field_cw_0xa6;
+    uint8_t               field_cw_0xa7;
+    uint8_t               field_cw_0xa8;
+    uint8_t               field_cw_0xa9;
+    uint8_t               field_cw_0xaa;
+    uint8_t               field_cw_0xab;
+    uint8_t               field_cw_0xac;
+    uint8_t               field_cw_0xad;
+    uint8_t               field_cw_0xae;
+    uint8_t               field_cw_0xaf;
 #endif
 } EEPROM_Config_t;
 

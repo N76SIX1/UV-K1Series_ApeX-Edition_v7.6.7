@@ -411,6 +411,11 @@ void BK4819_ToggleGpioOut(BK4819_GPIO_PIN_t Pin, bool bSet)
     BK4819_WriteRegister(BK4819_REG_33, gBK4819_GpioOutState);
 }
 
+bool BK4819_IsGpioOutSet(BK4819_GPIO_PIN_t Pin)
+{
+    return (gBK4819_GpioOutState & (0x40u >> Pin)) != 0;
+}
+
 void BK4819_SetCDCSSCodeWord(uint32_t CodeWord)
 {
     // REG_51
@@ -696,8 +701,33 @@ void BK4819_SetFilterBandwidth(const BK4819_FilterBandwidth_t Bandwidth, const b
     BK4819_WriteRegister(BK4819_REG_43, val);
 }
 
+#ifdef ENABLE_PA_PROTECTION
+// Safe TX frequency ranges for UV-K1/K5 V3 hardware
+// 2m band:   144-148 MHz
+// 70cm band: 430-440 MHz
+// Extended but safe: 136-174 MHz, 400-520 MHz
+#define PA_SAFE_TX_LOWER 13600000
+#define PA_SAFE_TX_UPPER 52000000
+
+// Maximum safe bias for out-of-band TX (reduced power)
+#define PA_MAX_SAFE_BIAS  80
+#endif
+
 void BK4819_SetupPowerAmplifier(const uint8_t bias, const uint32_t frequency)
 {
+    uint8_t safe_bias = bias;
+
+#ifdef ENABLE_PA_PROTECTION
+    // FIX #6: PA protection - reduce power if frequency is outside safe TX range
+    // This prevents damage to the PA transistor from extended out-of-band TX
+    if (frequency < PA_SAFE_TX_LOWER || frequency > PA_SAFE_TX_UPPER)
+    {
+        // Frequency is outside safe range - cap bias to safe level
+        if (safe_bias > PA_MAX_SAFE_BIAS)
+            safe_bias = PA_MAX_SAFE_BIAS;
+    }
+#endif
+
     // REG_36 <15:8> 0 PA Bias output 0 ~ 3.2V
     //               255 = 3.2V
     //                 0 = 0V
@@ -717,7 +747,7 @@ void BK4819_SetupPowerAmplifier(const uint8_t bias, const uint32_t frequency)
     //                                  280MHz       g1=1  g2=0 (-14.9dBm),  g1=4  g2=2 (0.13dBm)
     const uint8_t gain   = (frequency < 28000000) ? (1u << 3) | (0u << 0) : (4u << 3) | (2u << 0);
     const uint8_t enable = 1;
-    BK4819_WriteRegister(BK4819_REG_36, (bias << 8) | (enable << 7) | (gain << 0));
+    BK4819_WriteRegister(BK4819_REG_36, (safe_bias << 8) | (enable << 7) | (gain << 0));
 }
 
 void BK4819_SetFrequency(uint32_t Frequency)
@@ -1078,8 +1108,9 @@ void BK4819_TurnsOffTones_TurnsOnRX(void)
     BK4819_WriteRegister(BK4819_REG_70, 0);
     BK4819_SetAF(BK4819_AF_MUTE);
 
-    BK4819_ExitTxMute();
-
+    // Keep TX muted while reconfiguring for RX
+    // This prevents audible transients during register switching
+    
     BK4819_WriteRegister(BK4819_REG_30, 0);
     BK4819_WriteRegister(BK4819_REG_30,
         BK4819_REG_30_ENABLE_VCO_CALIB |
@@ -1088,6 +1119,12 @@ void BK4819_TurnsOffTones_TurnsOnRX(void)
         BK4819_REG_30_ENABLE_DISC_MODE |
         BK4819_REG_30_ENABLE_PLL_VCO   |
         BK4819_REG_30_ENABLE_RX_DSP);
+
+    // Allow RX PLL and DSP to stabilize before un-muting
+    SYSTEM_DelayMs(50);
+
+    // Now safe to un-mute - RX path is fully configured
+    BK4819_ExitTxMute();
 }
 
 #ifdef ENABLE_AIRCOPY

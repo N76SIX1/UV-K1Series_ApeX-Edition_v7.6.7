@@ -355,9 +355,9 @@ extern uint8_t               gKeyLockCountdown;
 extern uint8_t               gRTTECountdown_10ms;
 extern bool                  bIsInLockScreen;
 extern uint8_t               gUpdateStatus;
-extern uint8_t               gFoundCTCSS;
-extern uint8_t               gFoundCDCSS;
-extern bool                  gEndOfRxDetectedMaybe;
+extern volatile uint8_t      gFoundCTCSS;
+extern volatile uint8_t      gFoundCDCSS;
+extern volatile bool         gEndOfRxDetectedMaybe;
 
 extern int16_t               gVFO_RSSI[2];
 extern uint8_t               gVFO_RSSI_bar_level[2];
@@ -403,19 +403,19 @@ extern bool                  gFlagRefreshSetting;  // refresh menu display
 #ifdef ENABLE_FMRADIO
     extern bool              gFlagSaveFM;
 #endif
-extern bool                  g_CDCSS_Lost;
-extern uint8_t               gCDCSSCodeType;
-extern bool                  g_CTCSS_Lost;
-extern bool                  g_CxCSS_TAIL_Found;
+extern volatile bool         g_CDCSS_Lost;
+extern volatile uint8_t      gCDCSSCodeType;
+extern volatile bool         g_CTCSS_Lost;
+extern volatile bool         g_CxCSS_TAIL_Found;
 #ifdef ENABLE_VOX
-    extern bool              g_VOX_Lost;
+    extern volatile bool     g_VOX_Lost;
     extern bool              gVOX_NoiseDetected;
     extern uint16_t          gVoxResumeCountdown;
     extern uint16_t          gVoxPauseCountdown;
 #endif
 
 // true means we are receiving signal
-extern bool                  g_SquelchLost;
+extern volatile bool         g_SquelchLost;
 
 extern volatile uint16_t     gFlashLightBlinkCounter;
 
@@ -433,7 +433,7 @@ extern uint8_t               gPttDebounceCounter;
 extern uint8_t               gMenuListCount;
 extern uint8_t               gBackup_CROSS_BAND_RX_TX;
 extern uint8_t               gScanDelay_10ms;
-extern uint8_t               gFSKWriteIndex;
+extern volatile uint8_t      gFSKWriteIndex;
 #ifdef ENABLE_NOAA
     extern bool              gIsNoaaMode;
     extern uint8_t           gNoaaChannel;

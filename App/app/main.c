@@ -31,8 +31,8 @@
 #include "app/spectrum.h"
 #endif
 
-#ifdef ENABLE_FEAT_N7SIX_GAME
-#include "app/breakout.h"
+#ifdef ENABLE_FEAT_N7SIX_CW
+#include "app/cw.h"
 #endif
 
 #include "audio.h"
@@ -261,19 +261,11 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
             ACTION_Power();
             break;
 
-        case KEY_7:
-#ifdef ENABLE_FEAT_N7SIX_GAME
-            if (!beep) {
-                APP_RunBreakout();
-            } else {
-#endif
-#ifdef ENABLE_VOX
-                ACTION_Vox();
-//#else
-//              toggle_chan_scanlist();
-#endif
-#ifdef ENABLE_FEAT_N7SIX_GAME
-            }
+		case KEY_7:
+#ifdef ENABLE_FEAT_N7SIX_CW
+            APP_RunCW();
+#elif defined(ENABLE_VOX)
+            ACTION_Vox();
 #endif
 
             break;
@@ -1027,6 +1019,13 @@ static void MAIN_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
 
 void MAIN_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
+#ifdef ENABLE_FEAT_N7SIX_CW
+    if (CW_IsActive()) {
+        CW_ProcessKeys(Key, bKeyPressed, bKeyHeld);
+        return;
+    }
+#endif
+
 #ifdef ENABLE_FMRADIO
     if (gFmRadioMode && Key != KEY_PTT && Key != KEY_EXIT) {
         if (!bKeyHeld && bKeyPressed)

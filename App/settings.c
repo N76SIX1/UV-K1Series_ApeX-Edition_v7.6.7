@@ -42,8 +42,9 @@ static void SETTINGS_LoadEepromDtmf(uint32_t addr, char *dest, size_t size, cons
 
     if (DTMF_ValidateCodes((char *)buf, size)) {
         memcpy(dest, buf, size);
-    } else {
-        strcpy(dest, default_val);
+    } else if (size > 0) {
+        strncpy(dest, default_val, size - 1);
+        dest[size - 1] = '\0';
     }
 }
 

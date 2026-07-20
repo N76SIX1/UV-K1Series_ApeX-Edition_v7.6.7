@@ -19,7 +19,7 @@ static inline void LogUartf(const char* format, ...)
     char buffer[128];
     va_list va;
     va_start(va, format);
-    vsnprintf(buffer, (size_t)-1, format, va);
+    vsnprintf(buffer, sizeof(buffer), format, va);
     va_end(va);
     UART_Send(buffer, strlen(buffer));
 }

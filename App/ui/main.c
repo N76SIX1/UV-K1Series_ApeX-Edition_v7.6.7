@@ -49,6 +49,10 @@
     #include "driver/system.h"
 #endif
 
+#ifdef ENABLE_FEAT_N7SIX_CW
+    #include "app/cw.h"
+#endif
+
 center_line_t center_line = CENTER_LINE_NONE;
 
 #ifdef ENABLE_FEAT_N7SIX
@@ -745,6 +749,9 @@ void UI_DisplayAudioBar(void)
 #ifdef ENABLE_DTMF_CALLING
             || gDTMF_CallState != DTMF_CALL_STATE_NONE
 #endif
+#ifdef ENABLE_FEAT_N7SIX_CW
+            || CW_IsActive()
+#endif
             )
         {
             return;  // screen is in use
@@ -1172,6 +1179,11 @@ void UI_MAIN_TimeSlice500ms(void)
         return;
 #endif
 
+#ifdef ENABLE_FEAT_N7SIX_CW
+        if (CW_IsActive())
+            return;
+#endif
+
         if(FUNCTION_IsRx()) {
             DisplayRSSIBar(true);
         }
@@ -1256,6 +1268,11 @@ static void UI_PrintScanRangeCss(char *String, uint8_t LabelX, uint8_t ValueX, u
 void UI_DisplayMain(void)
 {
     char               String[22];
+#ifdef ENABLE_FEAT_N7SIX_CW
+    const bool         cwSingleVfoView = CW_IsActive();
+#else
+    const bool         cwSingleVfoView = false;
+#endif
 
     center_line = CENTER_LINE_NONE;
 
@@ -1293,7 +1310,7 @@ void UI_DisplayMain(void)
         const unsigned int line0 = 0;  // text screen line
         const unsigned int line1 = 4;
         unsigned int line;
-        if (isMainOnly())
+        if (isMainOnly() || cwSingleVfoView)
         {
             line       = 0;
         }
@@ -1323,6 +1340,12 @@ void UI_DisplayMain(void)
             continue;
         }
     }
+#ifdef ENABLE_FEAT_N7SIX_CW
+    if (cwSingleVfoView && activeTxVFO != vfo_num)
+    {
+        continue;
+    }
+#endif
 #endif
 
 #ifdef ENABLE_FEAT_N7SIX
@@ -1924,37 +1947,50 @@ void UI_DisplayMain(void)
         const char * t = "";
 #endif
         const ModulationMode_t mod = vfoInfo->Modulation;
-        switch (mod){
-            case MODULATION_FM: {
-                const FREQ_Config_t *pConfig = (mode == VFO_MODE_TX) ? vfoInfo->pTX : vfoInfo->pRX;
-                const unsigned int code_type = pConfig->CodeType;
+        const bool cwDisplay = CW_IsActive();
+
+        if (cwDisplay)
+        {
 #ifdef ENABLE_FEAT_N7SIX
-                const char *code_list[] = {"", "CT", "DC", "DC"};
+            t = "CW";
 #else
-                const char *code_list[] = {"", "CT", "DCS", "DCR"};
+            s = "CW";
 #endif
-                if (code_type < ARRAY_SIZE(code_list))
-                    s = code_list[code_type];
-                
-                // Replace "CT" with "TONE" or "TSQL" based on TX/RX CTCSS configuration
-                if (code_type == 1) { // CTCSS
-                    const bool tx_has_ctcss = vfoInfo->pTX->CodeType == 1;
-                    const bool rx_has_ctcss = vfoInfo->pRX->CodeType == 1;
-                    if (tx_has_ctcss && rx_has_ctcss) {
-                        s = "TSQL"; // Both TX and RX CTCSS enabled
-                    } else if (tx_has_ctcss) {
-                        s = "TONE"; // Only TX CTCSS enabled
-                    }
-                }
+        }
+        else
+        {
+            switch (mod){
+                case MODULATION_FM: {
+                    const FREQ_Config_t *pConfig = (mode == VFO_MODE_TX) ? vfoInfo->pTX : vfoInfo->pRX;
+                    const unsigned int code_type = pConfig->CodeType;
 #ifdef ENABLE_FEAT_N7SIX
-                if(gCurrentFunction != FUNCTION_TRANSMIT || activeTxVFO != vfo_num)
-                    t = gModulationStr[mod];
+                    const char *code_list[] = {"", "  TN", "DCR", "DCS"};
+#else
+                    const char *code_list[] = {"", "  TN", "DCR", "DCS"};
 #endif
+                    if (code_type < ARRAY_SIZE(code_list))
+                        s = code_list[code_type];
+                
+                    // Replace "CT" with "TN" or "TSQ" based on TX/RX CTCSS configuration
+                    if (code_type == 1) { // CTCSS
+                        const bool tx_has_ctcss = vfoInfo->pTX->CodeType == 1;
+                        const bool rx_has_ctcss = vfoInfo->pRX->CodeType == 1;
+                        if (tx_has_ctcss && rx_has_ctcss) {
+                            s = "TSQ"; // Both TX and RX CTCSS enabled
+                        } else if (tx_has_ctcss) {
+                            s = " TN"; // Only TX CTCSS enabled
+                        }
+                    }
+#ifdef ENABLE_FEAT_N7SIX
+                    if(gCurrentFunction != FUNCTION_TRANSMIT || activeTxVFO != vfo_num)
+                        t = gModulationStr[mod];
+#endif
+                    break;
+                }
+                default:
+                    t = gModulationStr[mod];
                 break;
             }
-            default:
-                t = gModulationStr[mod];
-            break;
         }
 
 #if ENABLE_FEAT_N7SIX
@@ -1979,7 +2015,7 @@ void UI_DisplayMain(void)
 
         if (gSetting_set_gui)
         {
-            UI_PrintStringSmallNormal(s, LCD_WIDTH + 22, 0, line + 1);
+            UI_PrintStringSmallNormal(s, LCD_WIDTH + 52, 0, line + 1);
             UI_PrintStringSmallNormal(t, LCD_WIDTH + 2, 0, line + 1);
 
             if (isMainOnly() && !gDTMF_InputMode)
@@ -2003,7 +2039,7 @@ void UI_DisplayMain(void)
         else
         {
             if ((s != NULL) && (s[0] != '\0')) {
-                GUI_DisplaySmallest(s, 58, line == 0 ? 17 : 49, false, true);
+                GUI_DisplaySmallest(s, 52, line == 0 ? 17 : 49, false, true);
             }
 
             if ((t != NULL) && (t[0] != '\0')) {
@@ -2105,15 +2141,15 @@ void UI_DisplayMain(void)
         {
             if (gSetting_set_gui)
             {
-                UI_PrintStringSmallNormal("R", LCD_WIDTH + 68, 0, line + 1);
+                UI_PrintStringSmallNormal("R", LCD_WIDTH + 65, 0, line + 1);
             }
             else
             {
-                GUI_DisplaySmallest("R", 51, line == 0 ? 17 : 49, false, true);
+                GUI_DisplaySmallest("R", 48, line == 0 ? 17 : 49, false, true);
             }
         }
 #else
-            UI_PrintStringSmallNormal("R", LCD_WIDTH + 62, 0, line + 1);
+            UI_PrintStringSmallNormal("R", LCD_WIDTH + 59, 0, line + 1);
 #endif
 
 #if ENABLE_FEAT_N7SIX
@@ -2273,7 +2309,11 @@ void UI_DisplayMain(void)
 #endif
 
 #ifdef ENABLE_RSSI_BAR
-        if (rx) {
+        if (rx
+#ifdef ENABLE_FEAT_N7SIX_CW
+            && !CW_IsActive()
+#endif
+        ) {
             center_line = CENTER_LINE_RSSI;
             DisplayRSSIBar(false);
         }
@@ -2282,7 +2322,11 @@ void UI_DisplayMain(void)
         if (rx || gCurrentFunction == FUNCTION_FOREGROUND || gCurrentFunction == FUNCTION_POWER_SAVE)
         {
             #if 1
-                if (gSetting_live_DTMF_decoder && gDTMF_RX_live[0] != 0 && gKeypadLocked == 0)
+                if (gSetting_live_DTMF_decoder && gDTMF_RX_live[0] != 0 && gKeypadLocked == 0
+#ifdef ENABLE_FEAT_N7SIX_CW
+                    && !CW_IsActive()
+#endif
+                )
                 {   // show live DTMF decode
                     const unsigned int len = strlen(gDTMF_RX_live);
                     const unsigned int idx = (len > (17 - 5)) ? len - (17 - 5) : 0;  // limit to last 'n' chars
@@ -2312,7 +2356,11 @@ void UI_DisplayMain(void)
 #endif
                 }
             #else
-                if (gSetting_live_DTMF_decoder && gDTMF_RX_index > 0)
+                if (gSetting_live_DTMF_decoder && gDTMF_RX_index > 0
+#ifdef ENABLE_FEAT_N7SIX_CW
+                    && !CW_IsActive()
+#endif
+                )
                 {   // show live DTMF decode
                     const unsigned int len = gDTMF_RX_index;
                     const unsigned int idx = (len > (17 - 5)) ? len - (17 - 5) : 0;  // limit to last 'n' chars
@@ -2349,12 +2397,21 @@ void UI_DisplayMain(void)
         }
     }
 
+#ifdef ENABLE_FEAT_N7SIX_CW
+    if (CW_IsActive())
+        CW_Overlay();
+#endif
+
 #ifdef ENABLE_FEAT_N7SIX
     //#ifdef ENABLE_FEAT_N7SIX_RESCUE_OPS
     //if(gEeprom.MENU_LOCK == false)
     //{
     //#endif
-    if (isMainOnly() && !gDTMF_InputMode)
+    if (isMainOnly() && !gDTMF_InputMode
+#ifdef ENABLE_FEAT_N7SIX_CW
+        && !CW_IsActive()
+#endif
+    )
     {
         sprintf(String, "VFO %s", activeTxVFO ? "B" : "A");
 

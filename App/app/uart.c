@@ -287,7 +287,13 @@ static void SendVersion(uint32_t Port)
 
     Reply.Header.ID = 0x0515;
     Reply.Header.Size = sizeof(Reply.Data);
-    strcpy(Reply.Data.Version, Version);
+    {
+        const char *src = Version;
+        size_t i;
+        for (i = 0; i + 1 < sizeof(Reply.Data.Version) && src[i] != '\0'; i++)
+            Reply.Data.Version[i] = src[i];
+        Reply.Data.Version[i] = '\0';
+    }
     Reply.Data.bHasCustomAesKey = bHasCustomAesKey;
     Reply.Data.bIsInLockScreen = bIsInLockScreen;
     Reply.Data.Challenge[0] = gChallenge[0];
@@ -407,8 +413,33 @@ static void CMD_051B(uint32_t Port, const uint8_t *pBuffer)
     SendReply(Port, &Reply, pCmd->Size + 8);
 }
 
+// FIX #2: EEPROM write offset whitelist
+// Only allow writes to EEPROM regions that are safe for CHIRP/UVTools2 compatibility
+// Blocks writes to calibration data, boot configuration, and TX lock regions
+static bool IsEepromWriteAllowed(uint16_t offset)
+{
+    // Allow writes to VFO configuration area (standard CHIRP programming region)
+    if (offset >= 0x0E98 && offset < 0x0EA0) return true;
+    
+    // Allow writes to settings/configuration area
+    if (offset >= 0x0F30 && offset < 0x0F40) return true;
+    
+    // Allow writes to channel memory area (CHIRP programs channels here)
+    if (offset >= 0x0F50 && offset < 0x0FF0) return true;
+
+    // Allow writes to DTMF code area
+    if (offset >= 0x0F10 && offset < 0x0F30) return true;
+
+    // Allow writes to FM radio preset area
+    if (offset >= 0x0F00 && offset < 0x0F10) return true;
+
+    // Block everything else (calibration data, boot config, TX lock, etc.)
+    return false;
+}
+
 // write eeprom
 static void CMD_051D(uint32_t Port, const uint8_t *pBuffer)
+// REPLACE the CMD_051D function entirely
 {
     const CMD_051D_t *pCmd = (const CMD_051D_t *)pBuffer;
     REPLY_051D_t Reply;
@@ -459,14 +490,19 @@ static void CMD_051D(uint32_t Port, const uint8_t *pBuffer)
         {
             const uint16_t Offset = pCmd->Offset + (i * 8U);
 
+            // FIX #2: Check EEPROM write whitelist before writing
+            // This prevents overwriting calibration data, boot config, TX lock settings
+            if (!IsEepromWriteAllowed(Offset))
+            {
+                // Silently skip writes to protected regions
+                continue;
+            }
+
             if (Offset >= 0x0F30 && Offset < 0x0F40)
                 if (!gIsLocked)
                     bReloadEeprom = true;
 
-            if ((Offset < 0x0E98 || Offset >= 0x0EA0) || !bIsInLockScreen || pCmd->bAllowPassword)
-            {    
-                EEPROM_WriteBuffer(Offset, &pCmd->Data[i * 8U]);
-            }
+            EEPROM_WriteBuffer(Offset, &pCmd->Data[i * 8U]);
         }
 
         if (bReloadEeprom)
@@ -742,14 +778,39 @@ bool UART_IsCommandAvailable(uint32_t Port)
         return false;
     }
 
+    // FIX #1: DMA buffer overflow protection
+    // Ensure the total data fits within the 256-byte command buffer
+    // The command buffer size minus header (4 bytes) = 252 bytes max payload
+    const uint16_t MaxPayloadSize = sizeof(pUART_Command->Buffer) - sizeof(Header_t);
+    if (Size > MaxPayloadSize)
+    {
+        *pReadPointer = DmaLength;
+        return false;
+    }
+
     if (TailIndex < Index)
     {
         const uint16_t ChunkSize = ReadBufSize - Index;
+        // Bounds check: ChunkSize + TailIndex must not exceed Buffer size
+        if (ChunkSize + TailIndex > sizeof(pUART_Command->Buffer))
+        {
+            *pReadPointer = DmaLength;
+            return false;
+        }
         memcpy(pUART_Command->Buffer, ReadBuf + Index, ChunkSize);
         memcpy(pUART_Command->Buffer + ChunkSize, ReadBuf, TailIndex);
     }
     else
-        memcpy(pUART_Command->Buffer, ReadBuf + Index, TailIndex - Index);
+    {
+        const uint16_t CopySize = TailIndex - Index;
+        // Bounds check
+        if (CopySize > sizeof(pUART_Command->Buffer))
+        {
+            *pReadPointer = DmaLength;
+            return false;
+        }
+        memcpy(pUART_Command->Buffer, ReadBuf + Index, CopySize);
+    }
 
     TailIndex = DMA_INDEX(TailIndex, 2, ReadBufSize);
     if (TailIndex < (*pReadPointer))

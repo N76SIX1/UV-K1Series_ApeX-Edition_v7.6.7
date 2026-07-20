@@ -28,7 +28,6 @@ if [[ ! "$PRESET" =~ ^(Custom|Bandscope|Broadcast|Basic|RescueOps|Game|ApeX|All)
   exit 1
 fi
 
-# ---------------------------------------------
 # Build the Docker image (only needed once)
 # ---------------------------------------------
 if [[ "$(docker images -q $IMAGE)" == "" ]]; then
@@ -71,3 +70,11 @@ if [[ "$PRESET" == "All" ]]; then
 else
   build_preset "$PRESET"
 fi
+
+# ---------------------------------------------
+# Create a restore point after successful build, including build outputs
+# ---------------------------------------------
+echo "📦 Creating post-build restore point (including build folder)..."
+export PRESET="${PRESET}"
+export INCLUDE_BUILD="true"
+bash tools/make_restore_point.sh

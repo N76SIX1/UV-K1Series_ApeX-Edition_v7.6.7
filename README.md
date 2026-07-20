@@ -233,6 +233,34 @@ more tolerant and should remain more usable.
 
 But, they are nice toys for the price, fun to play with.
 
+## Build Restore Points
+
+This repository supports automatic restore points that capture your source state tied to each build ID. If a build goes wrong, you can restore your source tree back to the exact state it was in when that build was created.
+
+### How it works
+
+- Every time you run `./compile-with-docker.sh`, a restore point is automatically created before the build starts.
+- The restore point is stored in `archive/builds/<BUILD_ID>/`, where `<BUILD_ID>` matches the 8-hex-digit build ID shown in SysInf under BUILD.
+- A `manifest.txt` inside each restore point records the date, time, and preset used.
+
+### Listing available restore points
+
+```bash
+./tools/restore_from_build_id.sh
+```
+
+### Restoring to a specific build
+
+```bash
+./tools/restore_from_build_id.sh 6a34e081
+```
+
+### Restore point maintenance
+
+- Restore points are full source snapshots. Over time they can consume significant disk space.
+- You can safely delete old restore points by removing their directories under `archive/builds/`.
+- The current `archive/` folder may already contain release binaries; these are separate from build restore points.
+
 ## Compiling and Building from Docker
 
 This project provides a Docker-based build system to compile the ApeX firmware for the UV-K1 and UV-K5 V3. Everything is handled through the `compile-with-docker.sh` helper script.
@@ -254,6 +282,14 @@ The script `compile-with-docker.sh` performs the following actions:
 4. Builds the firmware and outputs `.elf`, `.bin` and `.hex` files.
 
 ### Usage
+
+If the script is not executable on your system, run:
+
+```bash
+chmod +x ./compile-with-docker.sh
+```
+
+Then build with:
 
 ```bash
 ./compile-with-docker.sh ApeX [extra CMake options]

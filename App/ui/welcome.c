@@ -102,7 +102,7 @@ static const uint8_t BITMAP_QR_GitHub_Wiki_Compressed[137] = {
 // This gives the exact byte count that the linker reports as FLASH used.
 extern uint8_t _eflash_used;
 extern uint8_t _sdata;
-extern uint8_t _ebss;
+extern uint8_t _end;
 
 // Absolute symbols: their *address* IS the numeric size value (ARM/CMSIS convention).
 // RAM = .data + gap + .bss + heap_reserve + stack_reserve
@@ -123,12 +123,12 @@ static inline uint32_t span(const void* a, const void* b)
 
 static void build_usage(uint32_t* ram_used, uint32_t* flash_used)
 {
-    // RAM: span from start of .data to end of .bss covers .data + alignment gap + .bss.
-    // Then add heap and stack reservations (absolute linker symbols: address = size).
-    // Proof: (0x20002A60 - 0x20000000) + 0x200 + 0x400 = 10848 + 512 + 1024 = 12384 B ✓
+    // RAM: span from _sdata to _end covers .data + .noncacheable + .bss + the
+    // ALIGN(8) padding before the heap/stack reservation.  Then add heap+stack.
+    // _end is PROVIDEd in the linker script at the start of ._user_heap_stack.
     const uint32_t heap_size  = (uint32_t)(uintptr_t)&_Min_Heap_Size;
     const uint32_t stack_size = (uint32_t)(uintptr_t)&_Min_Stack_Size;
-    *ram_used = span(&_sdata, &_ebss) + heap_size + stack_size;
+    *ram_used = span(&_sdata, &_end) + heap_size + stack_size;
 
     // FLASH: _eflash_used is placed by the linker script right after the last
     // section copied to FLASH (.data LMA + .noncacheable LMA).

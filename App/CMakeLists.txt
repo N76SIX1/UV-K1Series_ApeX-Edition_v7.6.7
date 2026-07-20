@@ -146,6 +146,7 @@ enable_feature(ENABLE_FLASHLIGHT
 
 enable_feature(ENABLE_SPECTRUM
     app/spectrum.c
+    app/waterfall.c
 )
 enable_feature(ENABLE_BIG_FREQ)
 enable_feature(ENABLE_SMALL_BOLD)
@@ -182,8 +183,13 @@ enable_feature(ENABLE_EXTRA_UART_CMD)
 # ---- N7SIX MODS ----
 
 enable_feature(ENABLE_FEAT_N7SIX)
-enable_feature(ENABLE_FEAT_N7SIX_GAME 
-    app/breakout.c
+enable_feature(ENABLE_FEAT_N7SIX_CW 
+    app/cw.c
+    app/cwapp.c
+    app/cwkeyer.c
+    app/cwmacro.c
+    app/cwhardware.c
+    app/cwdecoder.c
 )
 enable_feature(ENABLE_FEAT_N7SIX_SCREENSHOT 
     screenshot.c
