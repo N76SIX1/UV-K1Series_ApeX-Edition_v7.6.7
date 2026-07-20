@@ -30,7 +30,19 @@
 
 **Impact:** Saves 256 bytes RAM (1.6% of total RAM)
 
-### 2. Enabled Release Build by Default (FLASH: -5-15%)
+### 2. Added Release-Only Size-Oriented Compiler Flags (FLASH: small/neutral, toolchain-dependent)
+
+**File:** `cmake/gcc-arm-none-eabi.cmake`
+**Change:** Added release-only flags such as `-fno-unwind-tables` and `-fno-asynchronous-unwind-tables` for the embedded build
+
+**Rationale:**
+- Unwind tables are typically unnecessary for a production firmware image without runtime backtraces
+- Stripping them can reduce ELF metadata and sometimes shrink the final image slightly
+- The change is low risk and does not alter runtime behavior or UI/logic paths
+
+**Impact:** Usually small or negligible; in the current build it did not produce a measurable FLASH reduction
+
+### 3. Enabled Release Build by Default (FLASH: -5-15%)
 
 **File:** `CMakeLists.txt`
 **Change:** `CMAKE_BUILD_TYPE` default: `"Debug"` → `"Release"`
@@ -43,7 +55,7 @@
 
 **Impact:** Typically saves 5-15% FLASH depending on codebase size
 
-### 3. Enabled Link-Time Optimization (FLASH: -3-8%)
+### 4. Enabled Link-Time Optimization (FLASH: -3-8%)
 
 **File:** `CMakeLists.txt`
 **Change:** Force `ENABLE_LTO=ON` and add `-flto=auto`
@@ -63,6 +75,7 @@
 | Optimization | RAM Saved | FLASH Saved |
 |--------------|-----------|-------------|
 | Stack reduction | 256 B (1.6%) | - |
+| Release-only size flags | - | small / neutral (toolchain-dependent) |
 | Release mode | - | 5-15% |
 | LTO | - | 3-8% |
 | **Total** | **~1.6%** | **~8-23%** |
@@ -74,6 +87,7 @@
 ## Actual Changes Applied (2026-07-17)
 
 ✅ **Stack size reduced:** `Core/py32f071xb.ld` — 0x400 → 0x300 (-256 bytes RAM)
+✅ **Release-only size flags added:** `cmake/gcc-arm-none-eabi.cmake` — safe release-only tuning for smaller production images
 ✅ **Release mode enabled:** `CMakeLists.txt` — default build type changed to Release (-5-15% FLASH)
 ✅ **LTO enabled:** `CMakeLists.txt` — `-flto=auto` forced ON (-3-8% FLASH)
 
