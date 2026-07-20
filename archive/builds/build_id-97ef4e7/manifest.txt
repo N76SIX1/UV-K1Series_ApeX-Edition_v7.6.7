@@ -1,0 +1,7 @@
+BUILD_ID=97ef4e7
+DATE=2026-07-20
+TIME=06:22:16 UTC
+HOST=codespaces-f2ddfd
+PRESET=ApeX
+INCLUDE_BUILD=true
+SRC_DIR=/workspaces/UV-K1Series_ApeX-Edition_v7.6.0
