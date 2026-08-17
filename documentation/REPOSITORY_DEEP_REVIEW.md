@@ -1,10 +1,37 @@
 # Full Repository Deep Study & Review
 
-> **Project:** UV-K1Series ApeX-Edition v7.6.8  
+> **Project:** UV-K1Series ApeX-Edition v7.6.0/7.6.9D
 > **Platform:** PY32F071 (ARM Cortex-M0+, 16 KB SRAM, 128 KB Flash)  
 > **Radio IC:** BK4819 (Beken Corp. RF transceiver)  
 > **Display:** ST7565 128×64 LCD (SPI)  
-> **Date:** 2026-06-26
+> **Date:** 2026-06-26  
+> **Update (2026-08-01):** See `CHANGELOG.md` for v7.6.9B modifications:
+> - K5Viewer rate limiting (fixes key stutter in `app.c`)
+> - Tail tone reduced to 100ms (`radio.c`)
+> - Frequency clamp helpers added (`frequencies.c`/`frequencies.h`)
+> - ISR safety invariants added (`st7565.h`, `waterfall.h`)
+> - Waterfall NULL/OOB security fixes (`waterfall.c`)
+>
+> **Update (2026-08-06):** See `CHANGELOG.md` for v7.6.9D modifications:
+> - Stock/NOGIT variant removed — ApeX-only build
+> - All working ApeX features restored (charging, CTCSS, charge level, NOAA, alarm, DTMF)
+> - Conflicting features disabled (`ENABLE_REGA`, `ENABLE_EXTRA_UART_CMD`)
+> - K5Viewer stuttering reduced to 2s update interval
+> - Audio bar smoothness overhaul (50ms update, symmetric smoothing, line-only blit, TX warm-up)
+> - BUILD_ID verified as Unix timestamp in hex
+>
+> **Update (2026-08-08):** See `CHANGELOG.md` for v7.6.9F modifications:
+> - `misc.h` refactored into scoped modules under `App/globals/`
+> - `App/frequencies.c` include order normalized; duplicate includes removed
+> - Missing API declarations exposed in `App/frequencies.h`
+> - Doxygen `@brief` added to core public headers
+> - EEPROM struct reserved fields annotated in `App/settings.h`
+> - Host-side unit tests added for `frequencies.c`, `dcs.c`, `crc.c`
+> - Static-analysis helper and CMake target added
+> - GitHub Actions CI added for build/test/static-analysis
+> - TX red LED indicator restored
+>
+> All changes preserve EEPROM layout, calibration data, and existing logic.
 
 ---
 
@@ -226,7 +253,7 @@ BK4819_Init();
 BK4819_SetFrequency(uint32_t frequency);
 BK4819_RX_TurnOn();  BK4819_TX_TurnOn(uint16_t frequency);
 BK4819_WriteRegister(uint8_t reg, uint16_t val);
-uint4819_ReadRegister(uint8_t reg);
+BK4819_ReadRegister(uint8_t reg);
 BK4819_GetRSSI();
 BK4819_SetFilterBandwidth(uint16_t bw, bool narrow);
 BK4819_PickRXFilterPathBasedOnFrequency(uint32_t frequency);

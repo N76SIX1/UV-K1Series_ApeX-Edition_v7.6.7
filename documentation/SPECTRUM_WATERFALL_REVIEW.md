@@ -1,6 +1,6 @@
 # Comprehensive Technical Review: spectrum.c & waterfall.c
 
-> **Project:** UV-K1Series ApeX-Edition v7.6.8  
+> **Project:** UV-K1Series ApeX-Edition v7.6.9D  
 > **Platform:** PY32F071 (ARM Cortex-M0+) + BK4819 DSP Transceiver  
 > **Display:** ST7565 128x64 LCD  
 > **Date:** 2026-06-26  
@@ -789,6 +789,32 @@ None identified — the code appears functionally correct for its target hardwar
 | Monitor mode + signal drop | RX stays open (Vox-like behavior) |
 | Battery at 0% | Status bar battery icon shows empty |
 | Settings EEPROM corruption | Fallback defaults on all fields |
+
+---
+
+## Change Log (2026-08-01)
+
+The following modifications were applied after this review:
+
+### waterfall.c Bug Fixes
+1. **NULL pointer dereference fix** (`waterfall.c:68-71`)
+   - Added `gRxVfo == NULL` check in `rssiToDbm()`
+   - Prevents crash if VFO pointers not initialized (EEPROM init failure)
+
+2. **Out-of-bounds access fix** (`waterfall.c:197`)
+   - Added `(peakIndex < bars)` bounds check before `rssiRow[peakIndex]`
+   - Prevents reading past array in persistence logic
+
+### waterfall.h Documentation
+3. **ISR safety invariant added** (`waterfall.h:33-36`)
+   - Documents that `waterfallHistory` is only accessed from main loop
+
+### Related Changes
+- `st7565.h:27-32` - Added ISR safety invariant for `gFrameBuffer`/`gStatusLine`
+- `app.c:1650-1680` - K5Viewer rate-limited to 1Hz (fixes key stutter)
+- `radio.c:1331` - Tail tone reduced from 200ms to 100ms
+- `frequencies.c:19-30` - Added `FREQUENCIES_ClampGlobal()` / `FREQUENCIES_ClampToBand()`
+- `frequencies.h:32-33` - Added `F_MIN` / `F_MAX` macros
 
 ---
 

@@ -20,6 +20,11 @@
 #include "misc.h"
 #include "driver/vcp.h"
 #include "driver/keyboard.h"
+#include "scheduler.h"
+
+#ifdef ENABLE_FEAT_N7SIX_CW
+extern bool CW_IsActive(void);
+#endif
 
 // SRAM optimization: minimize static allocations
 // - previousHash: one fingerprint per 8-byte chunk instead of a full
@@ -107,10 +112,14 @@ void SCREENSHOT_Update(bool force)
         return;
 
     if (keepAlive > 0) {
-        if (--keepAlive == 0) {
-            // Connection just lost → reset state for next reconnection
-            wasConnected = false;
-            return;
+        static uint32_t lastZeroTime = 0;
+        if (gGlobalSysTickCounter - lastZeroTime >= 100) { // 100 * 10ms = 1000ms = 1 second
+            lastZeroTime = gGlobalSysTickCounter;
+            if (--keepAlive == 0) {
+                // Connection just lost → reset state for next reconnection
+                wasConnected = false;
+                return;
+            }
         }
     } else {
         return;
@@ -121,6 +130,21 @@ void SCREENSHOT_Update(bool force)
         force = true;
         wasConnected = true;
     }
+
+    static uint32_t lastTxTime = 0;
+    if (!force) {
+        uint32_t limit = 100; // 100ms general rate limiting
+#ifdef ENABLE_FEAT_N7SIX_CW
+        if (CW_IsActive()) {
+            limit = 200; // 200ms limit during active CW decoding/typing to prioritize key responsiveness
+        }
+#endif
+        if (gGlobalSysTickCounter - lastTxTime < limit) {
+            return;
+        }
+    }
+
+    lastTxTime = gGlobalSysTickCounter;
 
     // ==== FIRST PASS: Count changed chunks ====
     uint16_t deltaLen = 0;

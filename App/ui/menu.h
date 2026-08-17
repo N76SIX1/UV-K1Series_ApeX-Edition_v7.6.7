@@ -194,7 +194,7 @@ extern const char* const            gSubMenu_D_RSP[4];
     extern const char* const        gSubMenu_SET_PWR[7];
     extern const char* const        gSubMenu_SET_PTT[2];
     extern const char* const        gSubMenu_SET_TOT[4];
-    extern const char* const        gSubMenu_SET_LCK[2];
+    extern const char* const        gSubMenu_SET_LCK[4];
     extern const char* const        gSubMenu_SET_MET[2];
     #ifdef ENABLE_FEAT_N7SIX_SCAN_FASTER
         extern const char* const    gSubMenu_SET_SCN[2];
@@ -225,7 +225,7 @@ extern const char* const gSubMenu_PTT_ID[5];
     extern const char* const        gSubMenu_PONMSG[4];
 #endif
 
-extern const char* const            gSubMenu_ROGER[3];
+extern const char* const            gSubMenu_ROGER[5];
 extern const char* const            gSubMenu_RESET[2];
 extern const char* const            gSubMenu_F_LOCK[F_LOCK_LEN];
 extern const char* const            gSubMenu_RX_TX[4];

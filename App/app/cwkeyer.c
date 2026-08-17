@@ -38,10 +38,16 @@
 // Debug logging control
 #define CW_KEYER_DEBUG 0
 
-// Timer scale: 10ms tick from gGlobalSysTickCounter
+// Timer scale: 10ms tick from gGlobalSysTickCounter (100 Hz tick rate)
 #define DITS_PER_WORD 50
-#define TICKS_PER_MS 1
-#define TICKS_PER_MINUTE (60 * 1000 * TICKS_PER_MS)
+#define TICKS_PER_MINUTE 6000
+
+// Optional element deadline extension applied when the speaker is off.
+// This relaxes the feel of the keying rhythm but exceeds strict ITU WPM timing.
+// Set to 0 for standards-compliant timing, or make this a menu setting later.
+#ifndef CW_ELEM_DEADLINE_EXTRA_MS
+#define CW_ELEM_DEADLINE_EXTRA_MS 20
+#endif
 
 // Keyer FSM states
 typedef enum {
@@ -72,7 +78,6 @@ static uint16_t         s_bug_phase_start = 0;
 static uint16_t       s_dit_count  = 0;
 static uint16_t       s_dah_count  = 0;
 static uint16_t       s_gap_count  = 0;
-static uint16_t       s_ext_gap_count = 0;
 static uint16_t       s_char_gap_count = 0;
 static uint16_t       s_word_gap_count = 0;
 static uint16_t       s_elem_start_count = 0;
@@ -157,17 +162,18 @@ void CW_KeyerReconfigure(bool enable)
 
 void CW_UpdateWPM(void)
 {
-    // Validate WPM to prevent divide-by-zero and ensure reasonable range
+    // Validate WPM. Aligned with CW_Init() bounds (5..100) so the compose-mode
+    // WPM table and the keyer agree on the legal range. An uninitialised
+    // CW_KEY_WPM (0 or 0xFF) falls back to the platform default.
     uint32_t wpm = gEeprom.CW_KEY_WPM;
-    if (wpm == 0 || wpm > 50)
-        wpm = 20;  // fallback to default
+    if (wpm < 5 || wpm > 100)
+        wpm = CW_DEFAULT_WPM;
 
     const uint32_t dit_ticks = TICKS_PER_MINUTE / (wpm * DITS_PER_WORD);
 
     s_dit_count = (uint16_t)dit_ticks;
     s_dah_count = (uint16_t)(3U * dit_ticks);
     s_gap_count = (uint16_t)dit_ticks;
-    s_ext_gap_count = (uint16_t)(3U * dit_ticks / 2U);
     s_char_gap_count = (uint16_t)(3U * dit_ticks);
     s_word_gap_count = (uint16_t)(7U * dit_ticks);
 }
@@ -357,11 +363,11 @@ bool CW_CheckKeyerInputs(uint8_t new_mode)
 {
     CW_KeyerDeinit();
 
-    bool uses_port_ground = (new_mode & CW_KEY_FLAG_PORT_GROUND);
-    bool uses_port_ring   = (new_mode & CW_KEY_FLAG_PORT_RING);
-    bool uses_adc         = (new_mode & CW_KEY_FLAG_ADC);
+    bool uses_port_ground = (new_mode & CW_KEY_FLAG_PORT_GROUND) != 0;
+    bool uses_port_ring   = (new_mode & CW_KEY_FLAG_PORT_RING) != 0;
+    bool uses_adc         = (new_mode & CW_KEY_FLAG_ADC) != 0;
 
-    if (new_mode & CW_KEY_FLAG_NO_KEYER && !uses_port_ground && !uses_adc) {
+    if ((new_mode & CW_KEY_FLAG_NO_KEYER) && !uses_port_ground && !uses_adc) {
         return true;
     }
 
@@ -373,7 +379,7 @@ bool CW_CheckKeyerInputs(uint8_t new_mode)
         CW_ConfigurePortGround(true);
     if (uses_port_ring)
         CW_ConfigurePortRing(true);
-    else if (uses_adc)
+    if (uses_adc)
         CW_ConfigureADCforCECPaddles(true);
 
     SYSTEM_DelayMs(50);
@@ -409,7 +415,7 @@ CW_Action_t ptt_action(void)
     if (gEeprom.CW_KEY_INPUT & CW_KEY_FLAG_ADC) {
         CW_ReadADCkeys(&ptt, &ptt);
     } else {
-        ptt = !LL_GPIO_IsInputPinSet(GPIOC, GPIO_PIN_PTT);
+        ptt = GPIO_IsPttPressed();
     }
 
     if (ptt && !s_last_handkey_ptt) {
@@ -438,7 +444,11 @@ static CW_Action_t CW_HandleBugState(void)
         }
         if (in.dit) {
             s_bug_phase_start = now;
-            s_elem_deadline_extra_ms = gEnableSpeaker ? 0 : 20;
+            // When the speaker is disabled, add a small timing extension (20 ms)
+            // to give the operator a slightly more relaxed feel for the rhythm.
+            // This is intentional for operational comfort but technically exceeds
+            // strict ITU WPM timing. Make configurable if strict timing is required.
+            s_elem_deadline_extra_ms = gEnableSpeaker ? 0 : (CW_ELEM_DEADLINE_EXTRA_MS / 10);
             s_bug_state = BUG_STATE_DIT_ELEMENT;
             return CW_ACTION_CARRIER_ON;
         }
@@ -560,7 +570,7 @@ CW_Action_t CW_HandleState(void)
 
             s_pending_alternate = false;
             s_elem_start_count = cur_count;
-            s_elem_deadline_extra_ms = gEnableSpeaker ? 0 : 20;
+            s_elem_deadline_extra_ms = gEnableSpeaker ? 0 : (CW_ELEM_DEADLINE_EXTRA_MS / 10);
             s_KeyerFSMState = CWK_STATE_ACTIVE_ELEMENT;
             action = CW_ACTION_CARRIER_ON;
         }
@@ -668,7 +678,7 @@ CW_Action_t CW_HandleState(void)
             CW_ReadKeys(&in);
             bool have_key = (in.dit || in.dah);
 
-            if (elapsed_gap < s_ext_gap_count) {
+            if (elapsed_gap < s_gap_count + (s_gap_count >> 1)) {
                 if (have_key) {
                     if (in.dit && !in.dah) {
                         s_active_is_dit = true;

@@ -420,7 +420,8 @@ const char* const gSubMenu_ROGER[] =
 {
     "OFF",
     "ROGER",
-    "MDC"
+    "MDC",
+    "MDC-1200"
 };
 
 const char* const gSubMenu_RESET[] =
@@ -526,7 +527,9 @@ const char* const gSubMenu_SCRAMBLER[] =
     const char* const gSubMenu_SET_LCK[] =
     {
         "KEYS",
-        "KEYS+PTT"
+        "KEYS\nACTIONS",
+        "KEYS\nPTT",
+        "KEYS\nACTIONS\nPTT"
     };
 
     const char* const gSubMenu_SET_MET[] =
@@ -618,6 +621,9 @@ const t_sidefunction gSubMenu_SIDEFUNCTIONS[] =
     {"MAIN ONLY",       ACTION_OPT_MAINONLY},
     {"PTT",             ACTION_OPT_PTT},
     {"WIDE\nNARROW",    ACTION_OPT_WN},
+    #ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+    {"RXTX LOG",        ACTION_OPT_RXTX_LOG},
+    #endif
     {"MUTE",            ACTION_OPT_MUTE},
     #ifdef ENABLE_FEAT_N7SIX_AUDIO
         {"RxA",            ACTION_OPT_RXA},
@@ -735,7 +741,6 @@ void UI_DisplayMenu(void)
 
 #ifdef ENABLE_FEAT_N7SIX
     UI_DrawLineBuffer(gFrameBuffer, 48, 0, 48, 55, 1); // Be ware, status zone = 8 lines, the rest = 56 ->total 64
-    //UI_DrawLineDottedBuffer(gFrameBuffer, 0, 46, 50, 46, 1);
 
     for (uint8_t i = 0; i < 48; i += 2)
     {
@@ -766,7 +771,7 @@ void UI_DisplayMenu(void)
         memcpy(gFrameBuffer[0] + (8 * menu_list_width) + 1, BITMAP_CurrentIndicator, sizeof(BITMAP_CurrentIndicator));
 
     // draw the menu index number/count
-    sprintf(String, "%2u.%u", 1 + gMenuCursor, gMenuListCount);
+    sprintf(String, "%02u/%u", 1 + gMenuCursor, gMenuListCount);
 
     UI_PrintStringSmallNormal(String, 2, 0, 6);
 
@@ -1622,11 +1627,6 @@ void UI_DisplayMenu(void)
                 y += small ? 1 : 2;
             }
         }
-    }
-
-    if (m == MENU_S_PRI_CH_1 || m == MENU_S_PRI_CH_2)
-    {
-
     }
 
     if ((m == MENU_R_CTCS || m == MENU_R_DCS) && gCssBackgroundScan)

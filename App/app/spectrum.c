@@ -234,8 +234,13 @@ static void LoadSettings()
     if (settings.listenBw > 2)
         settings.listenBw = BK4819_FILTER_BW_WIDE;
 
-    // Data[1]: manualSetFlag (0), autoSensitivity (2:1)
-    manualSetFlag = Data[1] & 0x01;
+    // Data[1]: manualSetFlag (bit 0), autoSensitivity (bits 2:1)
+    // Guard manualSetFlag against erased flash (0xFF): without this,
+    // 0xFF & 0x01 = 1 incorrectly enables manual mode, disabling
+    // auto-trigger calibration and auto-dbMax adjustment on first use.
+    // autoSensitivity is already protected by the range check below
+    // (0xFF >> 1 & 0x03 = 3 >= AUTO_SENS_N_ELEM → NORM).
+    manualSetFlag = (Data[1] == 0xFF) ? false : (Data[1] & 0x01);
     autoSensitivity = (Data[1] >> 1) & 0x03;
     if (autoSensitivity >= AUTO_SENS_N_ELEM)
         autoSensitivity = AUTO_SENS_NORMAL;
@@ -630,7 +635,7 @@ static void ToggleRX(bool on)
         // Reset waterfall timer for fast first-row push.
         wfLastTick = gGlobalSysTickCounter - (WATERFALL_GetRowInterval() - 3);
 
-        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+        UI_MAIN_SetRxLed(true);
 
         // Centralized audio path: DAC→settle→unmute
         RADIO_SetAudioPath(true);
@@ -645,7 +650,7 @@ static void ToggleRX(bool on)
         // Centralized audio path: mute→settle→DAC off
         RADIO_SetAudioPath(false);
 
-        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+        UI_MAIN_SetRxLed(false);
 
         listenLowCount = 0;
         listenPrevRssi = RSSI_MAX_VALUE;

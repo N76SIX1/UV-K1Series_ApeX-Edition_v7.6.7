@@ -41,6 +41,8 @@
 #define EEPROM_ADDR_N7SIX_STATE        0x00A158u  // N7SIX custom state (8 bytes)
 #define EEPROM_ADDR_DISPLAY_STATE      0x00A158u  // Display state (alias for N7SIX_STATE)
 #define EEPROM_ADDR_VERSION            0x00A160u  // Version/build string (16 bytes)
+#define EEPROM_ADDR_SETTINGS_CRC       0x00A170u  // CRC-16 for settings block (2 bytes)
+#define EEPROM_SETTINGS_SIZE           0x170u     // Settings block size (368 bytes)
 
 enum POWER_OnDisplayMode_t {
 #ifdef ENABLE_FEAT_N7SIX
@@ -143,6 +145,9 @@ enum ACTION_OPT_t {
         ACTION_OPT_POWER_HIGH,
         ACTION_OPT_REMOVE_OFFSET,
     #endif
+    #ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+        ACTION_OPT_RXTX_LOG,
+    #endif
 #endif
 #ifdef ENABLE_REGA
     ACTION_OPT_REGA_ALARM,
@@ -173,7 +178,8 @@ typedef enum ALARM_Mode_t ALARM_Mode_t;
 enum ROGER_Mode_t {
     ROGER_MODE_OFF = 0,
     ROGER_MODE_ROGER,
-    ROGER_MODE_MDC
+    ROGER_MODE_MDC,
+    ROGER_MODE_MDC_1200
 };
 typedef enum ROGER_Mode_t ROGER_Mode_t;
 
@@ -201,8 +207,8 @@ typedef struct {
     // 
     uint8_t               TX_VFO;
 
-    uint8_t               field7_0xa;
-    uint8_t               field8_0xb;
+    uint8_t               field7_0xa;  // Reserved/legacy; do not remove to preserve EEPROM layout
+    uint8_t               field8_0xb;  // Reserved/legacy; do not remove to preserve EEPROM layout
 
 #ifdef ENABLE_FMRADIO
     uint16_t          FM_SelectedFrequency;
@@ -246,11 +252,11 @@ typedef struct {
     uint8_t               CURRENT_LIST;
 //#endif                                // Fix me !!! What the hell is this?
 
-    uint8_t               field29_0x26;
-    uint8_t               field30_0x27;
-    
-    uint8_t               field37_0x32;
-    uint8_t               field38_0x33;
+    uint8_t               field29_0x26;  // Reserved/legacy
+    uint8_t               field30_0x27;  // Reserved/legacy
+
+    uint8_t               field37_0x32;  // Reserved/legacy
+    uint8_t               field38_0x33;  // Reserved/legacy
 
     uint8_t               AUTO_KEYPAD_LOCK;
 #if defined(ENABLE_ALARM) || defined(ENABLE_TX1750)
@@ -258,6 +264,12 @@ typedef struct {
 #endif
     POWER_OnDisplayMode_t POWER_ON_DISPLAY_MODE;
     ROGER_Mode_t          ROGER;
+    
+    /* MDC-1200 Configuration (v7.6.10A): Parameterized MDC transmission */
+    uint16_t              MDC_UnitID;         /*!< Destination Unit ID for MDC frames (default from radio ID) */
+    uint8_t               MDC_DefaultOp;      /*!< Default MDC opcode (0x00=Status, etc.) */
+    uint8_t               MDC_DefaultArg;     /*!< Default MDC argument (opcode-dependent) */
+    
     uint8_t               REPEATER_TAIL_TONE_ELIMINATION;
     uint8_t               KEY_1_SHORT_PRESS_ACTION;
     uint8_t               KEY_1_LONG_PRESS_ACTION;
@@ -273,13 +285,13 @@ typedef struct {
 #endif
     char                  DTMF_UP_CODE[16];
 
-    uint8_t               field57_0x6c;
-    uint8_t               field58_0x6d;
+    uint8_t               field57_0x6c;  // Reserved/legacy
+    uint8_t               field58_0x6d;  // Reserved/legacy
 
     char                  DTMF_DOWN_CODE[16];
 
-    uint8_t               field60_0x7e;
-    uint8_t               field61_0x7f;
+    uint8_t               field60_0x7e;  // Reserved/legacy
+    uint8_t               field61_0x7f;  // Reserved/legacy
 
 #ifdef ENABLE_DTMF_CALLING
     char                  DTMF_SEPARATE_CODE;
@@ -311,9 +323,9 @@ typedef struct {
     uint16_t              VOX1_THRESHOLD;
     uint16_t              VOX0_THRESHOLD;
 
-    uint8_t               field77_0x95;
-    uint8_t               field78_0x96;
-    uint8_t               field79_0x97;
+    uint8_t               field77_0x95;  // Reserved/legacy
+    uint8_t               field78_0x96;  // Reserved/legacy
+    uint8_t               field79_0x97;  // Reserved/legacy
 
     uint8_t               KEY_M_LONG_PRESS_ACTION;
     uint8_t               BACKLIGHT_MIN;
@@ -330,23 +342,23 @@ typedef struct {
     uint8_t               CW_KEY_INPUT;
     uint8_t               CW_KEYER_MODE;
     uint8_t               CW_KEY_WPM;
-    uint8_t               field_cw_0x9d;
+    uint8_t               field_cw_0x9d;  // Reserved/legacy CW field
     uint8_t               CW_MESSAGE_REPEAT_DELAY;
     uint16_t              CW_ADC_CABLE_20K;
     uint16_t              CW_ADC_CABLE_10K;
     uint16_t              CW_ADC_MAX;
     uint8_t               CW_ADC_RANGE_LIMIT;
     uint8_t               CW_ADC_GLITCH_GUARDBAND;
-    uint8_t               field_cw_0xa6;
-    uint8_t               field_cw_0xa7;
-    uint8_t               field_cw_0xa8;
-    uint8_t               field_cw_0xa9;
-    uint8_t               field_cw_0xaa;
-    uint8_t               field_cw_0xab;
-    uint8_t               field_cw_0xac;
-    uint8_t               field_cw_0xad;
-    uint8_t               field_cw_0xae;
-    uint8_t               field_cw_0xaf;
+    uint8_t               field_cw_0xa6;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xa7;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xa8;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xa9;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xaa;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xab;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xac;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xad;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xae;  // Reserved/legacy CW field
+    uint8_t               field_cw_0xaf;  // Reserved/legacy CW field
 #endif
 } EEPROM_Config_t;
 

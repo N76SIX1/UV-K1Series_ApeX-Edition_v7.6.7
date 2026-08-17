@@ -47,6 +47,19 @@
     #include "app/uart.h"
     #include "scheduler.h"
 #endif
+
+#if defined(ENABLE_FEAT_N7SIX_RXTX_LOG_K5VIEWER)
+    #if defined(ENABLE_UART)
+        #include "driver/uart.h"
+    #endif
+    #if defined(ENABLE_USB)
+        #include "driver/vcp.h"
+    #endif
+#endif
+
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+    #include "app/rxtx_log.h"
+#endif
 #include "py32f0xx.h"
 #include "audio.h"
 #include "board.h"
@@ -118,6 +131,10 @@ void (*ProcessKeysFunctions[])(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld) 
 
 #ifdef ENABLE_AIRCOPY
     [DISPLAY_AIRCOPY] = &AIRCOPY_ProcessKeys,
+#endif
+
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+    [DISPLAY_RXTX_LOG] = &RXTX_LOG_ProcessKeys,
 #endif
 };
 
@@ -701,6 +718,10 @@ void APP_StartListening(FUNCTION_Type_t function)
     ScreenSaverExit();
 #endif
 
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+    RXTX_LOG_BeginRx(gRxVfo, function);
+#endif
+
 #ifdef ENABLE_FEAT_N7SIX_RX_TX_TIMER
     gRxTimerCountdown_500ms = 7200;
 #endif
@@ -981,7 +1002,7 @@ static void CheckRadioInterrupts(void)
 
         if (interrupts.sqlLost) {
             g_SquelchLost = true;
-            BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+            UI_MAIN_SetRxLed(true);
             #ifdef ENABLE_FEAT_N7SIX_RX_TX_TIMER
                 gRxTimerCountdown_500ms = 7200;
             #endif
@@ -989,7 +1010,7 @@ static void CheckRadioInterrupts(void)
 
         if (interrupts.sqlFound) {
             g_SquelchLost = false;
-            BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+            UI_MAIN_SetRxLed(false);
         }
 
 #ifdef ENABLE_AIRCOPY
@@ -1045,12 +1066,14 @@ void APP_HandleEndTransmission(void) {
         FUNCTION_Select(FUNCTION_FOREGROUND);
     }
     else {
-        APP_EndTransmission();
-
-        if (gEeprom.REPEATER_TAIL_TONE_ELIMINATION == 0)
-            FUNCTION_Select(FUNCTION_FOREGROUND);
-        else
+        if (gEeprom.REPEATER_TAIL_TONE_ELIMINATION > 0) {
+            // RTTE enabled: keep PA on during countdown, delay end-of-transmission
             gRTTECountdown_10ms = gEeprom.REPEATER_TAIL_TONE_ELIMINATION * 10;
+        } else {
+            // No RTTE: end transmission immediately
+            APP_EndTransmission();
+            FUNCTION_Select(FUNCTION_FOREGROUND);
+        }
     }
 
     gFlagEndTransmission = false;
@@ -1566,12 +1589,32 @@ void CheckKeys(void)
                 ProcessKey(Key, true, true); // key held event
         }
 
-        if (gDebounceCounter < 0xFFFF)
+        if (gDebounceCounter < 0xFFFE)
             return;
 
-        gDebounceCounter = key_repeat_delay_10ms+1;
+        gDebounceCounter = key_repeat_delay_10ms + 1;
     }
 }
+
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG_K5VIEWER
+// NOTE: Chunked ring-buffer transmission was evaluated but REJECTED.
+// A 2 KB ring buffer pushed RAM to 99%+ and risked stack overflow on the
+// 16 KB PY32F071. The 2-second signature rate-limit below is the approved
+// mitigation: it limits the ~424ms blocking send to at most once per 2s
+// during idle, and K5Viewer streaming is fully suspended during TX, scan,
+// screen saver, and CW activity.
+static void RXTX_LOG_K5ViewerSend(const uint8_t *buf, uint16_t len)
+{
+#if defined(ENABLE_FEAT_N7SIX_SCREENSHOT)
+    if (gUSB_ScreenshotEnabled) {
+        VCP_Send(buf, len);
+    } else
+#endif
+    {
+        UART_Send(buf, len);
+    }
+}
+#endif
 
 void APP_TimeSlice10ms(void)
 {
@@ -1603,6 +1646,48 @@ void APP_TimeSlice10ms(void)
     if (gCurrentFunction != FUNCTION_POWER_SAVE || !gRxIdleMode)
         CheckRadioInterrupts();
 
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+    RXTX_LOG_Task10ms();
+#endif
+
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG_K5VIEWER
+    if (gUART_LockK5Viewer > 0)
+        gUART_LockK5Viewer--;
+
+    // Skip K5Viewer streaming during TX, screen saver, active CW session, Name / Frequency scanning,
+    // sub-audible code scanning, or FM radio scanning to prevent blocking execution.
+    // RXTX_LOG_SendK5ViewerPacket() scans up to 1024 flash entries and
+    // sends 1629 bytes over UART at 38400 baud (~424ms blocking), which
+    // causes massive execution stuttering during real-time loops.
+    // Rate-limit to once per second to avoid stuttering key repeat.
+    if (gUART_LockK5Viewer == 0 &&
+        gCurrentFunction != FUNCTION_TRANSMIT &&
+        !APP_IsScreenSaverDisplayed() &&
+        !CW_IsActive() &&
+        gScanStateDir == SCAN_OFF &&
+        !SCANNER_IsScanning()
+#ifdef ENABLE_FMRADIO
+        && gFM_ScanState == FM_SCAN_OFF
+#endif
+        ) {
+        static uint32_t prevSig = 0;
+        static uint16_t k5viewerRateLimit_10ms = 0;
+        
+        // Rate limit: only send every 200 ticks (2 seconds) to minimize key repeat stutter
+        if (k5viewerRateLimit_10ms > 0) {
+            k5viewerRateLimit_10ms--;
+        } else {
+            uint32_t sig = RXTX_LOG_K5ViewerSignature();
+            if (sig != prevSig) {
+                RXTX_LOG_SendK5ViewerPacket(RXTX_LOG_K5ViewerSend);
+                prevSig = sig;
+                k5viewerRateLimit_10ms = 200; // 2 second cooldown
+            }
+        }
+    }
+
+#endif
+
 #ifdef ENABLE_FEAT_N7SIX_CW
     CW_TimeSlice10ms();
 #endif
@@ -1610,7 +1695,7 @@ void APP_TimeSlice10ms(void)
     if (gCurrentFunction == FUNCTION_TRANSMIT)
     {   // transmitting
 #if defined(ENABLE_AUDIO_BAR) && !defined(ENABLE_FEAT_N7SIX_AUDIO_SCOPE)
-        if (!CW_IsActive() && gSetting_mic_bar && (gFlashLightBlinkCounter % (150 / 10)) == 0) // once every 150ms
+        if (!CW_IsActive() && gSetting_mic_bar && (gFlashLightBlinkCounter % (50 / 10)) == 0) // once every 50ms for smoother animation
             UI_DisplayAudioBar();
 #endif
     }
@@ -1629,8 +1714,6 @@ void APP_TimeSlice10ms(void)
     }
 
 #ifdef ENABLE_FEAT_N7SIX_LOGO_SAV
-    bool screenSaverRendered = false;
-
     if (gScreenSaverDisplayed) {
         if (gUpdateDisplayCurrent) {
             gUpdateDisplayCurrent = false;
@@ -1643,13 +1726,11 @@ void APP_TimeSlice10ms(void)
             if (++gScreenSaverTick >= 8u) {
                 gScreenSaverTick = 0;
                 ScreenSaverRenderMatrix(false);
-                screenSaverRendered = true;
             }
         } else if (gSetting_set_sav == SET_SAV_LOGO_PLUS) {
             if (++gScreenSaverTick >= 16u) {
                 gScreenSaverTick = 0;
                 ScreenSaverRenderLogoPlus(false);
-                screenSaverRendered = true;
             }
         }
     }
@@ -1664,14 +1745,17 @@ void APP_TimeSlice10ms(void)
     }
 
     #ifdef ENABLE_FEAT_N7SIX_SCREENSHOT
-    if (gUpdateDisplayCurrent || gUpdateStatusCurrent
-#ifdef ENABLE_FEAT_N7SIX_LOGO_SAV
-        || screenSaverRendered
-#endif
-        ) {
+    if ((gUpdateDisplayCurrent || gUpdateStatusCurrent) && !gScreenSaverDisplayed) {
         SCREENSHOT_Update(false);
     }
     #endif
+
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+    // Flush any deferred log write AFTER the UI rendering (audio bar,
+    // screen saver, display update) so that the potential ~300ms
+    // sector erase does not stall the UI.
+    RXTX_LOG_FlushPendingWrite();
+#endif
 
     // Skipping authentic device checks
 
@@ -1744,8 +1828,10 @@ void APP_TimeSlice10ms(void)
         // repeater tail tone elimination
         if (gRTTECountdown_10ms > 0) {
             if (--gRTTECountdown_10ms == 0) {
-                //if (gCurrentFunction != FUNCTION_FOREGROUND)
-                    FUNCTION_Select(FUNCTION_FOREGROUND);
+                // RTTE countdown complete: send tail tone and disable PA
+                APP_EndTransmission();
+
+                FUNCTION_Select(FUNCTION_FOREGROUND);
 
                 gUpdateStatus  = true;
                 gUpdateDisplay = true;
@@ -2100,6 +2186,10 @@ void APP_TimeSlice500ms(void)
     SCANNER_TimeSlice500ms();
     UI_MAIN_TimeSlice500ms();
 
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+    RXTX_LOG_Tick500ms();
+#endif
+
 #ifdef ENABLE_DTMF_CALLING
     if (gCurrentFunction != FUNCTION_TRANSMIT) {
         if (gDTMF_DecodeRingCountdown_500ms > 0) {
@@ -2299,7 +2389,7 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 #ifdef ENABLE_FEAT_N7SIX // Disable PTT if KEY_LOCK
     bool lck_condition = (gEeprom.KEY_LOCK || lowBatPopup) && gCurrentFunction != FUNCTION_TRANSMIT;
 
-    if(!gSetting_set_lck)
+    if((gSetting_set_lck & SET_LCK_PTT) == 0)
         lck_condition = lck_condition && Key != KEY_PTT;
 
     if (lck_condition)
@@ -2316,6 +2406,12 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             return;
         }
 
+        // The ACTIONS restriction only applies when the keypad is actually
+        // locked: this block is also entered for the low battery popup, where
+        // action keys must keep working as before
+        const bool passActionKey = ((gSetting_set_lck & SET_LCK_ACTIONS) == 0 || !gEeprom.KEY_LOCK) &&
+                                   (Key == KEY_SIDE1 || Key == KEY_SIDE2 || (Key == KEY_MENU && bKeyHeld));
+
         if (Key == KEY_F) { // function/key-lock key
             if (!bKeyPressed)
                 return;
@@ -2330,8 +2426,7 @@ static void ProcessKey(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         // KEY_MENU has a special treatment here, because we want to pass hold event to ACTION_Handle
         // but we don't want it to complain when initial press happens
         // we want to react on realese instead
-        else if (Key != KEY_SIDE1 && Key != KEY_SIDE2 &&        // pass side buttons
-                 !(Key == KEY_MENU && bKeyHeld)) // pass KEY_MENU held
+        else if (!passActionKey)
         {
             if ((!bKeyPressed || bKeyHeld || (Key == KEY_MENU && bKeyPressed)) && // prevent released or held, prevent KEY_MENU pressed
                 !(Key == KEY_MENU && !bKeyPressed))  // pass KEY_MENU released

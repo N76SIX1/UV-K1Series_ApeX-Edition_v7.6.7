@@ -6,11 +6,11 @@
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  *
- *     Unless required by applicable law or agreed to in writing, software
- *     distributed under the License is distributed on an "AS IS" BASIS,
- *     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *     See the License for the specific language governing permissions and
- *     limitations under the License.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 #include "app/cw.h"
@@ -27,9 +27,6 @@
 #ifndef MIN
 #define MIN(a,b) ((a) < (b) ? (a) : (b))
 #endif
-#ifndef ARRAY_SIZE
-#define ARRAY_SIZE(x) (sizeof((x)) / sizeof((x)[0]))
-#endif
 
 #define CW_RX_MORSE_MAX_LEN 10
 #define CW_SIGNAL_THRESHOLD  32
@@ -37,11 +34,23 @@
 #define CW_NOISE_FLOOR       20
 #define CW_TRACE_BUF_SIZE 128
 
-#define CW_RX_DEBOUNCE_TICKS   1
-#define CW_RX_ACTIVATE_TICKS   5
-#define CW_RX_DEACTIVATE_TICKS 3
-#define CW_MULTI_TAP_TIMEOUT_TICKS 80
-
+// ---------------------------------------------------------------------------
+// Classic CW decoder – simple and robust
+//
+// States:  IDLE → (tone on) → MARK → (tone off) → GAP → (decode) → IDLE
+//
+// Timing (from WPM setting):
+//   ditTicks      = gCW_DitMs / 10   (1 tick = 10ms)
+//   dah threshold = 2 * ditTicks
+//   char gap      = 3 * ditTicks
+//   word gap      = 7 * ditTicks
+//
+// - Mark < 2*ditTicks  → dit
+// - Mark >= 2*ditTicks → dah
+// - Gap < 3*ditTicks   → inter-element (continue same char)
+// - Gap >= 3*ditTicks  → decode character
+// - Gap >= 7*ditTicks  → decode character + add word space
+// ---------------------------------------------------------------------------
 
 // CW_CHAR_MAP is shared from cw.h (defined in cw.c)
 
@@ -59,16 +68,15 @@ static uint16_t gCW_RxTraceClock = 0;
 static bool     gCW_RxToneState = false;
 static uint8_t  gCW_RxToneOnDebounce = 0;
 static uint8_t  gCW_RxToneOffDebounce = 0;
-static int16_t  gCW_PeakRssi = -110;
-static int16_t  gCW_RxNoiseFloor = -120;
-static int16_t  gCW_RxSignalFloor = -110;
 static bool     gCW_StartupDelay = false;
 static uint8_t  gCW_TraceHistory[CW_TRACE_BUF_SIZE];
 static uint8_t  gCW_TracePeak[CW_TRACE_BUF_SIZE];
 static uint8_t  gCW_TraceHead = 0;
-static uint8_t  gCW_CharConfidence = 0;
-static uint16_t gCW_CharSignalSum = 0;
-static uint16_t gCW_CharSignalCount = 0;
+static int16_t  gCW_RxCurrentRssi = -120;  // Last RSSI sample for confidence calc
+static uint16_t gCW_RxSignalSum = 0;       // Sum of signal levels in current char
+static uint8_t  gCW_RxElementsInChar = 0;  // Element count for current char
+static uint8_t  gCW_RxCharConfidence = 100; // Computed confidence for last char
+static int16_t  gCW_RxNoiseFloor = -120;   // Adaptive noise floor (capped at -97)
 
 typedef enum {
     CW_RX_STATE_IDLE = 0,
@@ -78,18 +86,10 @@ typedef enum {
 
 static CW_RxDecoderState_t gCW_RxDecoderState = CW_RX_STATE_IDLE;
 
-// Flattened binary tree lookup (Index 0 unused)
-// Left child = 2*index (Dot), Right child = 2*index+1 (Dash)
-// Covers A-Z, 0-9. Punctuation falls back to array scan.
-//
-// Tree structure (depth-first, left = dot, right = dash):
-//   Level 1:  root
-//   Level 2:  E  T
-//   Level 3:  I A N M
-//   Level 4:  S U R W D K G O
-//   Level 5:  H V F * L * P J B X C Y Z Q * *
-//   Level 6:  5 4 * 3 * * * 2 * * + * * * * 1
-//             6 = / * * * * * * 7 * * * * 8 * 9 0
+// ---------------------------------------------------------------------------
+// Morse tree (binary tree, depth-first, left=dot, right=dash)
+// Covers A-Z, 0-9. Punctuation uses fallback array scan.
+// ---------------------------------------------------------------------------
 static const char MORSE_TREE[64] = {
     '*',  //  0: unused
     '*',  //  1: root
@@ -101,6 +101,9 @@ static const char MORSE_TREE[64] = {
     '6', '=', '/', '*', '*', '*', '*', '*', '7', '*', '*', '*', '8', '*', '9', '0'   // 48-63
 };
 
+// ---------------------------------------------------------------------------
+// Decode helpers
+// ---------------------------------------------------------------------------
 static char CW_DecodeMorseTree(const char *morse)
 {
     int index = 1;  // Start at root
@@ -152,6 +155,9 @@ static const char *CW_MorseToDecodedToken(const char *morse)
     return "?";
 }
 
+// ---------------------------------------------------------------------------
+// Output buffer
+// ---------------------------------------------------------------------------
 static void CW_AppendDecodedText(const char *text)
 {
     if (text == NULL || text[0] == '\0')
@@ -170,6 +176,9 @@ static void CW_AppendDecodedText(const char *text)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Trace graph buffer
+// ---------------------------------------------------------------------------
 static void CW_PushTraceSample(uint8_t level)
 {
     gCW_TraceHistory[gCW_TraceHead] = level;
@@ -181,12 +190,16 @@ static void CW_PushTraceSample(uint8_t level)
     gCW_TraceHead = (gCW_TraceHead + 1) & 0x7F;
 }
 
-// Literal manual translation: record "dit" for short marks, "dah" for long marks.
-// Threshold at 2×dit keeps simple timing without adaptive confidence gating.
+// ---------------------------------------------------------------------------
+// Core decoding logic
+// ---------------------------------------------------------------------------
+
+// Classify a completed mark as dit or dah and append to Morse buffer.
+// Threshold: >= 2*ditTicks → dah, else dit.
 static void CW_ClassifyMark(uint16_t markTicks, uint16_t ditTicks)
 {
-    if (markTicks < MAX(2U, (ditTicks + 1U) / 2U))
-        return; // too short — ignore
+    if (markTicks < 2)
+        return;  // ignore sub-tick noise
 
     if (gCW_RxMorseLen < CW_RX_MORSE_MAX_LEN)
     {
@@ -195,118 +208,103 @@ static void CW_ClassifyMark(uint16_t markTicks, uint16_t ditTicks)
         else
             gCW_RxMorse[gCW_RxMorseLen++] = '.';
         gCW_RxMorse[gCW_RxMorseLen] = '\0';
-        CW_Render();  // Update display when Morse pattern changes
+        // CW_Render() removed from hot path - main loop updates display
     }
+
+    // Accumulate signal strength for confidence calculation.
+    // gCW_RxCurrentRssi holds the last RSSI sample during this mark.
+    // Convert to positive offset from noise floor for averaging.
+    int16_t signalOffset = gCW_RxCurrentRssi - gCW_RxNoiseFloor;
+    if (signalOffset < 0) signalOffset = 0;
+    if (signalOffset > 40) signalOffset = 40;  // cap at 40 dB above noise
+    gCW_RxSignalSum += (uint16_t)signalOffset;
+    gCW_RxElementsInChar++;
 }
 
-static void CW_FinalizeRxCharacter(void)
+// Decode the accumulated Morse pattern and append the character.
+static void CW_DecodeCharacter(bool addWordSpace)
 {
     if (gCW_RxMorseLen == 0)
         return;
 
-    // Calculate confidence based on signal quality during this character
-    uint8_t confidence = 0;
-    if (gCW_CharSignalCount > 0)
+    // Compute confidence from accumulated signal strength.
+    // Average signal offset per element, map 0-40 dB to 0-100%.
+    // Adaptive threshold: short chars (1-2 elements) need less SNR.
+    if (gCW_RxElementsInChar > 0)
     {
-        // Average signal quality: 0-255 scale, higher is better
-        uint16_t avgQuality = (gCW_CharSignalSum + gCW_CharSignalCount / 2) / gCW_CharSignalCount;
-        // Map to 0-100 confidence: require at least 3 dB SNR, max at 20 dB
-        // Lowered from 8 dB to 3 dB to avoid rejecting valid characters when
-        // the BK4819 AGC hold (~-90 dBm) keeps the noise floor estimate elevated.
-        if (avgQuality >= 3)
-        {
-            confidence = (uint8_t)((avgQuality - 3) * 100 / 17);
-            if (confidence > 100) confidence = 100;
-        }
+        uint16_t avgSignal = gCW_RxSignalSum / gCW_RxElementsInChar;
+        // Map: 0 dB above noise = 0%, 20 dB above noise = 100%
+        // Short chars (1-2 elements) get a floor of 20%
+        uint8_t minConfidence = (gCW_RxElementsInChar <= 2) ? 20 : 0;
+        uint8_t rawConfidence = (uint8_t)((avgSignal * 100U) / 20U);
+        if (rawConfidence > 100) rawConfidence = 100;
+        gCW_RxCharConfidence = (rawConfidence < minConfidence) ? minConfidence : rawConfidence;
     }
-    
-    // Adaptive confidence threshold: shorter characters need lower threshold
-    // because they have fewer signal samples. Scale from 5% (1 element) to 15% (10 elements).
-    // Lowered from 20-25 to 5-15 to prevent rejecting characters with marginal SNR
-    // that are still perfectly decodable by the Morse tree.
-    uint8_t minConfidence = (uint8_t)(5 + (gCW_RxMorseLen * 10) / 10);
-    if (minConfidence > 15) minConfidence = 15;
-    if (minConfidence < 5) minConfidence = 5;
-    
-    // Only accept character if confidence is sufficient (adaptive threshold)
-    bool acceptChar = (confidence >= minConfidence);
-    
+    else
+    {
+        gCW_RxCharConfidence = 100;
+    }
+
+    // Compute confidence threshold BEFORE resetting accumulators.
+    // Short chars (1-2 elements) get a 20% floor; longer chars need 25%.
+    const uint8_t CONFIDENCE_THRESHOLD = (gCW_RxElementsInChar <= 2) ? 20 : 25;
+
+    // Reset accumulators for next character
+    gCW_RxSignalSum = 0;
+    gCW_RxElementsInChar = 0;
+
     gCW_RxMorse[gCW_RxMorseLen] = '\0';
     const char *decodedToken = CW_MorseToDecodedToken(gCW_RxMorse);
-    if (acceptChar && decodedToken != NULL && decodedToken[0] != '\0')
+
+    if (decodedToken != NULL && decodedToken[0] != '\0' && gCW_RxCharConfidence >= CONFIDENCE_THRESHOLD)
     {
-        gCW_CharConfidence = confidence;
         CW_AppendDecodedText(decodedToken);
     }
 
     gCW_RxMorseLen = 0;
-    gCW_CharSignalSum = 0;
-    gCW_CharSignalCount = 0;
-    CW_Render();  // Update display when character is decoded
+    gCW_RxMorse[0] = '\0';
+
+    if (addWordSpace)
+    {
+        CW_AppendDecodedText(" ");
+    }
+
+    // CW_Render() removed from hot path - main loop handles display
 }
 
-static void CW_IsRxTonePresent(int16_t rssi_dBm)
+// ---------------------------------------------------------------------------
+// Tone detection (simple fixed threshold with 1-tick debounce)
+// ---------------------------------------------------------------------------
+static void CW_DetectTone(int16_t rssi_dBm)
 {
-    // Update confidence based on signal quality
-    if (gCW_RxToneState && rssi_dBm > gCW_RxNoiseFloor)
-    {
-        // Signal present and above noise - increase confidence
-        const uint8_t quality = (uint8_t)(rssi_dBm - gCW_RxNoiseFloor);
-        gCW_CharSignalSum += quality;
-        gCW_CharSignalCount++;
-    }
-    
-    if (rssi_dBm > gCW_PeakRssi)
-        gCW_PeakRssi = rssi_dBm;
-    else if (rssi_dBm < (gCW_PeakRssi - 10))
-        gCW_PeakRssi = (int16_t)(gCW_PeakRssi - 1);
-    if (gCW_PeakRssi < -110) gCW_PeakRssi = -110;
-
-    if (rssi_dBm > gCW_RxSignalFloor)
-        gCW_RxSignalFloor = (int16_t)((gCW_RxSignalFloor * 3 + rssi_dBm + 2) / 4);
-    else
-        gCW_RxSignalFloor = (int16_t)((gCW_RxSignalFloor * 7 + rssi_dBm + 4) / 8);
-
-    // Only update noise floor when tone is NOT present to avoid tracking the signal.
-    // Cap at -95 dBm to prevent drift toward AGC hold level (~-90 dBm) during gaps.
-    // Without this cap, noise floor rises from -120 to -90 dBm over a few seconds,
-    // reducing SNR and causing characters to be dropped by the confidence threshold.
-    if (!gCW_RxToneState)
+    // Adaptive noise floor tracking: track minimum RSSI during silence,
+    // capped at -97 dBm to prevent AGC-hold drift.
+    if (!gCW_RxToneState && !gCW_RxSignalPrev)
     {
         if (rssi_dBm < gCW_RxNoiseFloor)
-            gCW_RxNoiseFloor = (int16_t)((gCW_RxNoiseFloor * 7 + rssi_dBm + 4) / 8);
-        else
-            gCW_RxNoiseFloor = (int16_t)((gCW_RxNoiseFloor * 15 + rssi_dBm + 8) / 16);
-        if (gCW_RxNoiseFloor > -97)
-            gCW_RxNoiseFloor = -97;
+            gCW_RxNoiseFloor = rssi_dBm;
+        // Slow upward recovery to track changing band conditions
+        else if (gCW_RxNoiseFloor < -97)
+            gCW_RxNoiseFloor++;
     }
+    // Hard cap: noise floor never exceeds -97 dBm
+    if (gCW_RxNoiseFloor > -97)
+        gCW_RxNoiseFloor = -97;
 
-    // Simple fixed-threshold approach for BK4819.
-    // BK4819 RSSI behavior:
-    //   - Carrier present: ~-60 dBm
-    //   - Carrier off (AGC hold): ~-90 dBm during short gaps
-    //   - Noise floor: ~-120 dBm
-    // Open at 75% of signal-to-noise span (adapts to noise level).
-    // Close at fixed -80 dBm (~midway between AGC hold and carrier peak).
-    // This reliably separates elements because AGC hold (~-90 dBm) is below -80 dBm.
-    const int16_t signalSpan = (int16_t)MAX(4, (gCW_RxSignalFloor - gCW_RxNoiseFloor));
-    const int16_t effectiveOpenLevel = (int16_t)MAX(
-        gCW_RxNoiseFloor + (signalSpan * 3) / 4 + 3, (int16_t)-85);
-    // -80 dBm chosen as close threshold: above AGC-hold dropout (~-90 dBm) but
-    // well below carrier peak (~-60 dBm). This prevents chatter during AGC holes.
-    const int16_t effectiveCloseLevel = (int16_t)-80;
+    // Signal detection: RSSI must be above the noise floor by margin OR
+    // above the absolute threshold (whichever is higher sensitivity).
+    const int16_t effectiveThreshold = (gCW_RxNoiseFloor + 10 > CW_RX_RSSI_THRESHOLD_DEFAULT)
+        ? (gCW_RxNoiseFloor + 10)
+        : CW_RX_RSSI_THRESHOLD_DEFAULT;
+    const bool signalNow = (rssi_dBm >= effectiveThreshold);
 
-    bool signalStrong;
-    if (!gCW_RxToneState)
-        signalStrong = (rssi_dBm >= effectiveOpenLevel) && (rssi_dBm >= (gCW_RxNoiseFloor + 2));
-    else
-        signalStrong = (rssi_dBm >= effectiveCloseLevel);
-
-    if (signalStrong)
+    if (signalNow)
     {
+        // Every RSSI tick logged for confidence calculation
+        gCW_RxCurrentRssi = rssi_dBm;
         if (gCW_RxToneOnDebounce < 0xFF) gCW_RxToneOnDebounce++;
         gCW_RxToneOffDebounce = 0;
-        if (!gCW_RxToneState && gCW_RxToneOnDebounce >= CW_RX_DEBOUNCE_TICKS)
+        if (!gCW_RxToneState && gCW_RxToneOnDebounce >= 1)
         {
             gCW_RxToneState = true;
         }
@@ -315,13 +313,16 @@ static void CW_IsRxTonePresent(int16_t rssi_dBm)
     {
         if (gCW_RxToneOffDebounce < 0xFF) gCW_RxToneOffDebounce++;
         gCW_RxToneOnDebounce = 0;
-        if (gCW_RxToneState && gCW_RxToneOffDebounce >= CW_RX_DEBOUNCE_TICKS)
+        if (gCW_RxToneState && gCW_RxToneOffDebounce >= 1)
         {
             gCW_RxToneState = false;
         }
     }
 }
 
+// ---------------------------------------------------------------------------
+// RX activation: only show trace graph when we're actually receiving
+// ---------------------------------------------------------------------------
 static void CW_HandleRxActivation(bool signalNow)
 {
     if (signalNow && !gCW_RxActive)
@@ -331,6 +332,7 @@ static void CW_HandleRxActivation(bool signalNow)
         {
             gCW_RxActive = true;
             gCW_RxActiveDebounce = 0;
+            CW_Render();  // update status line: MON -> RX
         }
     }
     else if (!signalNow && gCW_RxActive)
@@ -341,6 +343,7 @@ static void CW_HandleRxActivation(bool signalNow)
             gCW_RxActive = false;
             gCW_RxActiveDebounce = 0;
             gCW_RxInactiveDebounce = 0;
+            CW_Render();  // update status line: RX -> MON
         }
     }
     else if (!signalNow && !gCW_RxActive)
@@ -350,22 +353,28 @@ static void CW_HandleRxActivation(bool signalNow)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Trace graph update
+// ---------------------------------------------------------------------------
 static void CW_UpdateTraceBuffer(bool signalNow, int16_t rssi_dBm)
 {
     if (!gCW_RxActive)
     {
+        // Idle: push 0 at half rate to show flat line
         if (gCW_RxTraceClock == 0) CW_PushTraceSample(0);
         gCW_RxTraceClock = (gCW_RxTraceClock + 1) & 1u;
     }
     else
     {
-        const bool traceActive = signalNow || gCW_RxSignalPrev;
+        // Active: advance trace at 1 sample per tick during tone,
+        // slower during gaps to stretch the waveform visually
         const uint16_t ditTicks = (uint16_t)MAX(1, (gCW_DitMs + 5) / 10);
-        const uint16_t traceAdvanceTicks = traceActive ? 1U : MAX(2U, (ditTicks + 1U) / 2U);
+        const uint16_t traceAdvanceTicks = signalNow ? 1U : MAX(2U, (ditTicks + 1U) / 2U);
+
         if (gCW_RxTraceClock >= traceAdvanceTicks)
         {
             gCW_RxTraceClock = 0;
-            uint8_t sigLevel = (uint8_t)(rssi_dBm + 120);
+            uint8_t sigLevel = (rssi_dBm >= -120) ? (uint8_t)(rssi_dBm + 120) : 0;
             if (sigLevel > CW_SIGNAL_FULL) sigLevel = CW_SIGNAL_FULL;
             if (signalNow) sigLevel = CW_SIGNAL_FULL;
             else if (sigLevel > CW_NOISE_FLOOR) sigLevel = CW_NOISE_FLOOR;
@@ -378,6 +387,9 @@ static void CW_UpdateTraceBuffer(bool signalNow, int16_t rssi_dBm)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Public: draw the trace graph on CW_LINE_DECODE (gFrameBuffer[5])
+// ---------------------------------------------------------------------------
 void CW_Decoder_DrawSignalGraph(void)
 {
     memset(gFrameBuffer[CW_LINE_DECODE], 0, LCD_WIDTH);
@@ -416,10 +428,11 @@ void CW_Decoder_DrawSignalGraph(void)
     #undef LEVEL_TO_Y
 }
 
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
 void CW_Decoder_Init(void)
 {
-    // gCW_DitMs was already set by CW_UpdateTiming() in CW_Init()
-    // Just derive dah timing from it, replacing the hardcoded 60/180
     if (gCW_DahMs != gCW_DitMs * 3)
         gCW_DahMs = gCW_DitMs * 3;
     CW_Decoder_Reset(true);
@@ -431,6 +444,8 @@ void CW_Decoder_Reset(bool clearDecodedText)
     {
         gCW_DecodeCursor = 0;
         gCW_DecodeText[0] = '\0';
+        // Keep calibrated noise floor across resets to avoid brief
+        // false triggers from ambient noise during startup/recalibration.
     }
     gCW_RxMorseLen = 0;
     gCW_RxMorse[0] = '\0';
@@ -442,20 +457,21 @@ void CW_Decoder_Reset(bool clearDecodedText)
     gCW_StartupDelay = true;
     memset(gCW_TraceHistory, 0, sizeof(gCW_TraceHistory));
     memset(gCW_TracePeak, 0, sizeof(gCW_TracePeak));
-    gCW_PeakRssi = -110;
-    gCW_RxNoiseFloor = -120;
-    gCW_RxSignalFloor = -110;
     gCW_RxToneState = false;
-    gCW_RxDecoderState = CW_RX_STATE_IDLE;
     gCW_RxToneOnDebounce = 0;
     gCW_RxToneOffDebounce = 0;
     gCW_RxTraceClock = 0;
     gCW_TraceHead = 0;
-    gCW_CharConfidence = 0;
-    gCW_CharSignalSum = 0;
-    gCW_CharSignalCount = 0;
+    gCW_RxDecoderState = CW_RX_STATE_IDLE;
+    gCW_RxCurrentRssi = -120;
+    gCW_RxSignalSum = 0;
+    gCW_RxElementsInChar = 0;
+    gCW_RxCharConfidence = 100;
 }
 
+// ---------------------------------------------------------------------------
+// Main tick – called from CW_TimeSlice10ms() at 10 ms cadence
+// ---------------------------------------------------------------------------
 void CW_Decoder_ProcessTick(int16_t rssi_dBm)
 {
     if (gCW_StartupDelay)
@@ -469,101 +485,101 @@ void CW_Decoder_ProcessTick(int16_t rssi_dBm)
         return;
     }
 
-    // --- Tone detection (same tick throughout) ---
-    CW_IsRxTonePresent(rssi_dBm);
+    // 1. Detect tone
+    CW_DetectTone(rssi_dBm);
     const bool toneNow = gCW_RxToneState;
+
+    // 2. RX activation
     CW_HandleRxActivation(toneNow);
     CW_UpdateTraceBuffer(toneNow, rssi_dBm);
 
-    // --- Timing derived from WPM setting only ---
+    // 3. Timing in ticks (1 tick = 10 ms)
     const uint16_t ditTicks = (uint16_t)MAX(1, (gCW_DitMs + 5) / 10);
     const uint16_t charGapTicks = (uint16_t)(3 * ditTicks);
     const uint16_t wordGapTicks = (uint16_t)(7 * ditTicks);
 
-    // --- Signal RISE (tone ON, was OFF → start timing a mark) ---
+    // 4. State machine
     if (toneNow)
     {
+        // ---- TONE ON ----
         if (gCW_RxSignalPrev)
         {
-            // Continue counting an existing mark
+            // Continue existing mark
             if (gCW_RxMarkTicks < 0xFFFE)
                 gCW_RxMarkTicks++;
             return;
         }
 
-        // Transition: was silent, now tone → add word space if gap was long enough
+        // Transition: silence → tone
+        // Check if previous gap was long enough for a word space
         if (gCW_RxDecoderState == CW_RX_STATE_GAP)
         {
             if (gCW_RxSpaceTicks >= wordGapTicks)
             {
-                if (gCW_DecodeCursor == 0 || gCW_DecodeText[gCW_DecodeCursor - 1] != ' ')
-                    CW_AppendDecodedText(" ");
+                CW_AppendDecodedText(" ");
             }
         }
 
-        // Start new mark
         gCW_RxSignalPrev = true;
-        gCW_RxMarkTicks = 0;  // Start from 0 for accurate timing
+        gCW_RxMarkTicks = 0;
         gCW_RxSpaceTicks = 0;
         gCW_RxDecoderState = CW_RX_STATE_MARK;
         return;
     }
 
-    // --- Signal FALL (tone OFF, was ON → classify the mark) ---
+    // ---- TONE OFF ----
     if (gCW_RxSignalPrev)
     {
-        if (gCW_RxMarkTicks > 0 && gCW_RxMorseLen < CW_RX_MORSE_MAX_LEN)
+        // Signal just fell: classify the mark that just ended
+        if (gCW_RxMarkTicks > 0)
         {
-            // Adaptive hysteresis already validated signal presence; classify directly
             CW_ClassifyMark(gCW_RxMarkTicks, ditTicks);
             CW_PushTraceSample(CW_SIGNAL_THRESHOLD);
         }
 
-        // Finalize character immediately on signal fall if gap threshold met
-        // Single-element characters (T, E) need a longer gap to avoid
-        // premature finalization when inter-element gaps are slightly long.
-        uint16_t effectiveCharGap = (gCW_RxMorseLen == 1) ? 
-            (uint16_t)(charGapTicks * 2) : charGapTicks;
-        if (gCW_RxMorseLen > 0 && gCW_RxSpaceTicks >= effectiveCharGap)
-        {
-            CW_FinalizeRxCharacter();
-        }
-
         gCW_RxSignalPrev = false;
         gCW_RxMarkTicks = 0;
-        gCW_RxSpaceTicks = 1;
+        gCW_RxSpaceTicks = 1;  // count the first gap tick
         gCW_RxDecoderState = CW_RX_STATE_GAP;
         return;
     }
 
-    // --- GAP (tone OFF, was OFF → accumulate space, check for char/word boundaries) ---
+    // ---- GAP: count silence, decode when threshold is reached ----
     if (gCW_RxDecoderState == CW_RX_STATE_GAP)
     {
         if (gCW_RxSpaceTicks < 0xFFFE)
             gCW_RxSpaceTicks++;
 
-        // Single-element characters (T, E) need a longer gap to avoid
-        // premature finalization when inter-element gaps are slightly long.
-        uint16_t effectiveCharGap = (gCW_RxMorseLen == 1) ? 
-            (uint16_t)(charGapTicks * 2) : charGapTicks;
-        if (gCW_RxMorseLen > 0 && gCW_RxSpaceTicks >= effectiveCharGap)
+        if (gCW_RxMorseLen > 0 && gCW_RxSpaceTicks >= charGapTicks)
         {
-            CW_FinalizeRxCharacter();
-            gCW_RxSpaceTicks = effectiveCharGap;  // prevent re-finalization
+            // Character gap reached: decode the accumulated Morse pattern.
+            // Word spacing is handled below and by the RISE handler
+            // (see "Transition: silence -> tone" block) when the next tone
+            // arrives after a word-length gap.
+            CW_DecodeCharacter(false);
+            gCW_RxSpaceTicks = charGapTicks;  // prevent re-trigger
         }
 
-        // Word gap detection: add space based on gap duration alone (MorseLen may
-        // have been cleared by CW_FinalizeRxCharacter above).
         if (gCW_RxSpaceTicks >= wordGapTicks)
         {
-            if (gCW_DecodeCursor == 0 || gCW_DecodeText[gCW_DecodeCursor - 1] != ' ')
+            // Word gap reached.
+            // If a character is still pending (e.g. gap arrived before char
+            // threshold), decode it with space. Otherwise add space directly
+            // for the word boundary. The RISE handler also adds word spaces
+            // as a redundant safety net.
+            if (gCW_RxMorseLen > 0)
+                CW_DecodeCharacter(true);
+            else
                 CW_AppendDecodedText(" ");
-            gCW_RxSpaceTicks = wordGapTicks - 1;  // Prevent re-trigger in RISE handler
-            CW_Render();  // Update display when word space is added
+            gCW_RxSpaceTicks = wordGapTicks;  // prevent re-trigger
+            // CW_Render() removed from hot path
         }
     }
 }
 
+// ---------------------------------------------------------------------------
+// Status accessors
+// ---------------------------------------------------------------------------
 bool CW_Decoder_IsToneActive(void)
 {
     return gCW_RxToneState;
@@ -586,5 +602,5 @@ const char *CW_Decoder_GetCurrentMorse(void)
 
 uint8_t CW_Decoder_GetCharConfidence(void)
 {
-    return gCW_CharConfidence;
+    return gCW_RxCharConfidence;  // computed from signal-to-noise ratio per character
 }

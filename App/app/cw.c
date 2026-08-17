@@ -91,10 +91,12 @@ static bool     gCW_MenuLongHandled = false;
 static bool     gCW_Side2LongHandled = false;
 static bool     gCW_UpperCase = true;
 extern bool     gCW_PlaybackActive;
+extern volatile uint32_t gGlobalSysTickCounter;
 
 static bool     gCW_RxModeOverridden = false;
 static uint8_t  gCW_BackupDualWatch = DUAL_WATCH_OFF;
 static uint8_t  gCW_BackupCrossBand = CROSS_BAND_OFF;
+static uint32_t  gCW_TxEndTime = 0;  // absolute 1ms end time for current element
 static bool     gCW_BackupMonitor = false;
 static bool     gCW_MonitorForced = false;
 static uint8_t  gCW_BackupRogerMode = ROGER_MODE_OFF;
@@ -173,16 +175,25 @@ static void CW_DrawStatusLine(void)
 void CW_Render(void)
 {
     if (!gCW_ActiveState) return;
+    if (gScreenToDisplay != DISPLAY_MAIN) return;
 
     switch (gCW_State)
     {
         case CW_COMPOSING:
         {
             const bool haveDecodedText = (CW_Decoder_GetDecodedText()[0] != '\0');
-            const char *textToRender = haveDecodedText ? CW_Decoder_GetDecodedText() : CW_Decoder_GetCurrentMorse();
+            const bool hasTypedText = (gCW_Message[0] != '\0');
 
-            if (haveDecodedText || CW_Decoder_GetCurrentMorse()[0] != '\0')
+            // If user has typed anything, show their message on TX lines
+            // instead of the RX decode text. The signal graph on DECODE line
+            // still shows reception activity.
+            if (hasTypedText)
             {
+                CW_DrawWrappedTxText();
+            }
+            else if (haveDecodedText || CW_Decoder_GetCurrentMorse()[0] != '\0')
+            {
+                const char *textToRender = haveDecodedText ? CW_Decoder_GetDecodedText() : CW_Decoder_GetCurrentMorse();
                 const uint16_t len = (uint16_t)strlen(textToRender);
                 memset(gFrameBuffer[CW_LINE_TX1], 0, LCD_WIDTH);
                 memset(gFrameBuffer[CW_LINE_TX2], 0, LCD_WIDTH);
@@ -194,15 +205,24 @@ void CW_Render(void)
                 }
                 else
                 {
+                    // Show the T A I L (most recently decoded characters)
+                    // instead of the head (oldest). This makes the display
+                    // "scroll" naturally: new characters appear on the right,
+                    // old ones fall off the left.
+                    uint16_t offset = 0;
+                    const uint16_t displayLen = (uint16_t)CW_CHARS_PER_TX_LINE * 2;
+                    if (len > displayLen)
+                        offset = len - displayLen;
+
                     char line1[CW_CHARS_PER_TX_LINE + 1];
-                    memcpy(line1, textToRender, CW_CHARS_PER_TX_LINE);
+                    memcpy(line1, textToRender + offset, CW_CHARS_PER_TX_LINE);
                     line1[CW_CHARS_PER_TX_LINE] = '\0';
                     UI_PrintStringSmallNormal(line1, 28, 0, CW_LINE_TX1);
 
-                    uint16_t remaining = len - CW_CHARS_PER_TX_LINE;
+                    uint16_t remaining = len - offset - CW_CHARS_PER_TX_LINE;
                     if (remaining > CW_CHARS_PER_TX_LINE) remaining = CW_CHARS_PER_TX_LINE;
                     char line2[CW_CHARS_PER_TX_LINE + 1];
-                    memcpy(line2, textToRender + CW_CHARS_PER_TX_LINE, remaining);
+                    memcpy(line2, textToRender + offset + CW_CHARS_PER_TX_LINE, remaining);
                     line2[remaining] = '\0';
                     UI_PrintStringSmallNormal(line2, 2, 0, CW_LINE_TX2);
                 }
@@ -226,6 +246,14 @@ void CW_Render(void)
         default: break;
     }
     gUpdateDisplay = true;
+
+    // Immediate display refresh to ensure decoded text appears without
+    // waiting for the main loop. This bypasses potential display update
+    // latency from other 10ms tasks (scanning, DTMF, power save).
+    ST7565_BlitLine(CW_LINE_TX1);
+    ST7565_BlitLine(CW_LINE_TX2);
+    ST7565_BlitLine(CW_LINE_DECODE);
+    ST7565_BlitLine(CW_LINE_STATUS);
 }
 
 // ---- Lifecycle ----
@@ -235,7 +263,10 @@ void CW_Init(void)
     gCW_ActiveState = false;
     gCW_CursorPos = 0;
     gCW_Message[0] = '\0';
-    gCW_WPM = CW_DEFAULT_WPM;
+    gCW_WPM = gEeprom.CW_KEY_WPM;
+    if (gCW_WPM < 5 || gCW_WPM > 100) {
+        gCW_WPM = CW_DEFAULT_WPM;
+    }
     gCW_ToneFreq = CW_TONE_FREQ;
     gCW_UpperCase = true;
     gCW_PrevKey = 0;
@@ -252,10 +283,10 @@ void CW_Start(void)
 {
     if (gCW_ActiveState) return;
 
+    gCW_BackupDualWatch = gEeprom.DUAL_WATCH;
+    gCW_BackupCrossBand = gEeprom.CROSS_BAND_RX_TX;
     if (!gCW_RxModeOverridden)
     {
-        gCW_BackupDualWatch = gEeprom.DUAL_WATCH;
-        gCW_BackupCrossBand = gEeprom.CROSS_BAND_RX_TX;
         gCW_RxModeOverridden = true;
     }
     gEeprom.DUAL_WATCH = DUAL_WATCH_OFF;
@@ -346,8 +377,8 @@ void CW_TimeSlice10ms(void)
 
     // Drive TX state machine during send.
     // Two mutually exclusive TX paths exist:
-    //   gCW_PlaybackActive == true  → typed-message TX via CW_TxStateMachine()
-    //   gCW_PlaybackActive == false → keyer/paddle TX via CW_AppUpdate()
+    //   gCW_PlaybackActive == true  -> typed-message TX via CW_TxStateMachine()
+    //   gCW_PlaybackActive == false -> keyer/paddle TX via CW_AppUpdate()
     // Running both simultaneously would cause two independent FSMs to fight
     // for the RF transmitter, corrupting the output.
     if (gCW_State == CW_SENDING)
@@ -365,22 +396,42 @@ void CW_TimeSlice10ms(void)
         return;
     }
 
+    // CW_COMPOSING: poll the iambic/bug/ultimatic keyer so a paddle press can
+    // start dedicated TX. CW_AppUpdate() -> CW_HandleState() reads the paddles
+    // and returns CW_ACTION_CARRIER_ON on a key-down; the RF path in CW_AppUpdate
+    // then sets gCW_State = CW_SENDING so subsequent ticks dispatch to the keyer
+    // via the CW_SENDING branch above instead of falling through to the decoder.
+    #ifdef ENABLE_FEAT_N7SIX_CW
+    if (!gCW_PlaybackActive)
+        CW_AppUpdate();
+    #endif
+
+    // If CW_AppUpdate() just transitioned the keyer into TX this tick
+    // (it sets gCW_State = CW_SENDING on CW_ACTION_CARRIER_ON), bail out so
+    // the RX decoder does not read the TX carrier's RSSI. Subsequent ticks
+    // are dispatched by the CW_SENDING branch at the top of this function.
+    if (gCW_State == CW_SENDING)
+        return;
+
     // RX/compose processing
     if (!gMonitor) { gMonitor = true; APP_StartListening(FUNCTION_MONITOR); }
 
-    int16_t rssi_dBm =
-        BK4819_GetRSSI_dBm()
+    int16_t rssi_dBm = BK4819_GetRSSI_dBm();
 #ifdef ENABLE_AM_FIX
-        + ((gSetting_AM_fix && gRxVfo->Modulation == MODULATION_AM) ? AM_fix_get_gain_diff() : 0)
+    rssi_dBm += (gSetting_AM_fix && gRxVfo->Modulation == MODULATION_AM) ? AM_fix_get_gain_diff() : 0;
 #endif
-        + dBmCorrTable[gRxVfo->Band];
+#ifdef ENABLE_FEAT_N7SIX
+    rssi_dBm += dBmCorrTable[gRxVfo->Band];
+#endif
 
     CW_Decoder_ProcessTick(rssi_dBm);
 
     if (gCW_KeyTick > 0)
     {
         if (gCW_KeyTick < 0xFF) gCW_KeyTick++;
-        if (gCW_KeyTick >= CW_KEY_TICK_RESET_MS)
+        // CW_KEY_TICK_RESET_MS is in ms, but we tick at 10ms intervals.
+        // Convert to ticks: 800ms / 10ms = 80 ticks.
+        if (gCW_KeyTick >= (CW_KEY_TICK_RESET_MS / 10))
         {
             gCW_KeyTick = 0; gCW_PrevKey = 0; gCW_PrevLetter = 0; CW_Render();
         }
@@ -429,8 +480,10 @@ static bool CW_BeginDedicatedTx(void)
 static void CW_EndDedicatedTx(void)
 {
     BK4819_TurnsOffTones_TurnsOnRX();
-    gCurrentFunction = FUNCTION_FOREGROUND;
-    FUNCTION_Select(FUNCTION_FOREGROUND);
+    // Return to CW monitor mode after TX completes so the receiver stays
+    // active for CW decoding. Without this, the radio would remain in
+    // FOREGROUND mode while the status falsely shows "MON".
+    APP_StartListening(FUNCTION_MONITOR);
     gFlagEndTransmission = false;
     gRTTECountdown_10ms = 0;
     RADIO_SetVfoState(VFO_STATE_NORMAL);
@@ -460,31 +513,38 @@ static CW_TxState_t  gCW_TxState = CW_TX_IDLE;
 static uint8_t       gCW_TxMsgIdx = 0;
 static const char   *gCW_TxMorse = NULL;
 static uint8_t       gCW_TxMorseIdx = 0;
-static uint8_t       gCW_TxTimer = 0;
+
 static bool          gCW_TxPrevWasSpace = false;
 static bool          gCW_TxSentAny = false;
 
+// TX snapshot: the message is copied at send time so that user edits to
+// gCW_Message/gCW_CursorPos during transmission cannot corrupt the output.
+static char          gCW_TxSnapshot[CW_MSG_MAX_LEN + 1];
+static uint8_t       gCW_TxSnapshotLen = 0;
+
 static void CW_TxStateMachine(void)
 {
-    if (gCW_TxTimer > 0) { gCW_TxTimer--; return; }
+    if (gCW_TxEndTime > 0 && (int32_t)(gCW_TxEndTime - gGlobalSysTickCounter) > 0) { return; }
     switch (gCW_TxState)
     {
+        // Intentional fall-through: CW_TX_PREAMBLE initializes the element state
+        // then immediately enters CW_TX_ELEMENT for tone generation.
         case CW_TX_PREAMBLE: gCW_TxState = CW_TX_ELEMENT;
         case CW_TX_ELEMENT:
         {
             if (gCW_TxMorse == NULL || gCW_TxMorse[gCW_TxMorseIdx] == '\0')
             {
-                while (gCW_TxMsgIdx < gCW_CursorPos)
+                while (gCW_TxMsgIdx < gCW_TxSnapshotLen)
                 {
-                    char c = gCW_Message[gCW_TxMsgIdx];
+                    char c = gCW_TxSnapshot[gCW_TxMsgIdx];
                     if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
                     if (c == ' ')
                     {
-                        const bool trailing = (gCW_TxMsgIdx + 1) >= gCW_CursorPos;
+                        const bool trailing = (gCW_TxMsgIdx + 1) >= gCW_TxSnapshotLen;
                         if (!gCW_TxSentAny || gCW_TxPrevWasSpace || trailing) { gCW_TxMsgIdx++; continue; }
                         gCW_TxPrevWasSpace = true;
                         gCW_TxState = CW_TX_WORD_GAP;
-                        gCW_TxTimer = (uint8_t)(gCW_InterWordMs / 10);
+                        gCW_TxEndTime = gGlobalSysTickCounter + (gCW_InterWordMs - gCW_InterCharMs) / 10;
                         gCW_TxMsgIdx++;
                         return;
                     }
@@ -500,12 +560,12 @@ static void CW_TxStateMachine(void)
                 if (gCW_TxMorse == NULL || gCW_TxMorseIdx >= strlen(gCW_TxMorse))
                 {
                     gCW_TxState = CW_TX_TAIL;
-                    gCW_TxTimer = (uint8_t)(gCW_InterCharMs / 10);
+                    gCW_TxEndTime = gGlobalSysTickCounter + gCW_InterCharMs / 10;
                     return;
                 }
             }
-            if (gCW_TxMorse[gCW_TxMorseIdx] == '.') { CW_ToneOn(); gCW_TxTimer = (uint8_t)(gCW_DitMs / 10); }
-            else if (gCW_TxMorse[gCW_TxMorseIdx] == '-') { CW_ToneOn(); gCW_TxTimer = (uint8_t)(gCW_DahMs / 10); }
+            if (gCW_TxMorse[gCW_TxMorseIdx] == '.') { CW_ToneOn(); gCW_TxEndTime = gGlobalSysTickCounter + gCW_DitMs / 10; }
+            else if (gCW_TxMorse[gCW_TxMorseIdx] == '-') { CW_ToneOn(); gCW_TxEndTime = gGlobalSysTickCounter + gCW_DahMs / 10; }
             gCW_TxState = CW_TX_ELEM_GAP;
             CW_Render();
             break;
@@ -517,12 +577,12 @@ static void CW_TxStateMachine(void)
             if (gCW_TxMorse[gCW_TxMorseIdx] != '\0')
             {
                 gCW_TxState = CW_TX_ELEMENT;
-                gCW_TxTimer = (uint8_t)(gCW_InterElemMs / 10);
+                gCW_TxEndTime = gGlobalSysTickCounter + gCW_InterElemMs / 10;
             }
             else
             {
                 gCW_TxState = CW_TX_CHAR_GAP;
-                gCW_TxTimer = (uint8_t)(gCW_InterCharMs / 10);
+                gCW_TxEndTime = gGlobalSysTickCounter + gCW_InterCharMs / 10;
             }
             break;
         }
@@ -533,7 +593,7 @@ static void CW_TxStateMachine(void)
         case CW_TX_TAIL:
             gCW_TxState = CW_TX_IDLE;
             gCW_PlaybackActive = false;
-            gCW_TxTimer = 0;
+            gCW_TxEndTime = 0;
             gCW_State = CW_COMPOSING;
             CW_EndDedicatedTx();
             CW_Render();
@@ -545,28 +605,24 @@ static void CW_TxStateMachine(void)
 void CW_SendMessage(void)
 {
     if (strlen(gCW_Message) == 0 || !CW_BeginDedicatedTx()) return;
+
+    // Snapshot the message so edits during TX cannot corrupt the output.
+    gCW_TxSnapshotLen = (uint8_t)strlen(gCW_Message);
+    memcpy(gCW_TxSnapshot, gCW_Message, gCW_TxSnapshotLen + 1);
+
     gCW_State = CW_SENDING;
     gCW_PlaybackActive = true;
     gCW_TxState = CW_TX_PREAMBLE;
     gCW_TxMsgIdx = 0;
     gCW_TxMorse = NULL;
     gCW_TxMorseIdx = 0;
-    gCW_TxTimer = 5;
+    gCW_TxEndTime = gGlobalSysTickCounter + 5;
     gCW_TxPrevWasSpace = false;
     gCW_TxSentAny = false;
     CW_Render();
 }
 
 // ---- Keys ----
-static bool CW_IsAllowedInputChar(char c)
-{
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ') return true;
-    if (c == '.' || c == ',' || c == '?' || c == '\'' || c == '!' || c == '/' ||
-        c == '(' || c == ')' || c == '&' || c == ':' || c == ';' || c == '=' ||
-        c == '+' || c == '-' || c == '_' || c == '"' || c == '$' || c == '@') return true;
-    return false;
-}
-
 static char CW_GetInputChar(uint8_t idx, uint8_t letter)
 {
     char c = CW_KEY_CHARS[idx][letter];
@@ -592,7 +648,7 @@ void CW_DeleteChar(void)
 
 void CW_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
 {
-    if (!gCW_ActiveState || !bKeyPressed) return;
+    if (!gCW_ActiveState) return;
     if (Key != KEY_F) gWasFKeyPressed = false;
 
     if (bKeyHeld)
@@ -634,9 +690,15 @@ void CW_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
         case KEY_1: case KEY_2: case KEY_3: case KEY_4: case KEY_5:
         case KEY_6: case KEY_7: case KEY_8: case KEY_9:
         {
+            // Only process on key press (not release) to avoid double-cycle
+            if (!bKeyPressed) break;
+            
             uint8_t idx = (uint8_t)(Key - KEY_1);
             uint8_t count = CW_KEY_CHAR_COUNT[idx];
-            if (count == 0) break;
+            
+            // MOBILE-STYLE T9:
+            // - Same key within timeout: CYCLE character at cursor-1 (no advance)
+            // - Otherwise: APPEND first char at cursor (advances cursor)
             if (gCW_PrevKey == Key && gCW_CursorPos > 0)
             {
                 gCW_PrevLetter = (gCW_PrevLetter + 1) % count;
@@ -644,36 +706,67 @@ void CW_ProcessKeys(KEY_Code_t Key, bool bKeyPressed, bool bKeyHeld)
             }
             else
             {
-                bool found = false;
-                for (uint8_t n = 0; n < count; n++)
-                {
-                    char c = CW_GetInputChar(idx, n);
-                    if (CW_IsAllowedInputChar(c))
-                    {
-                        gCW_PrevKey = Key; gCW_PrevLetter = n; CW_AppendChar(c); found = true; break;
-                    }
-                }
-                if (!found) AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL);
+                gCW_PrevKey = Key;
+                gCW_PrevLetter = 0;
+                gCW_Message[gCW_CursorPos++] = CW_GetInputChar(idx, 0);
+                gCW_Message[gCW_CursorPos] = '\0';
             }
             gCW_KeyTick = 1; CW_Render(); break;
         }
         case KEY_0:
         {
-            if (gCW_PrevKey == KEY_0 && gCW_CursorPos > 0 && gCW_Message[gCW_CursorPos - 1] == ' ')
+            // Only process on key press (not release)
+            if (!bKeyPressed) break;
+            
+            if (gCW_PrevKey == KEY_0 && gCW_CursorPos > 0)
             {
-                gCW_CursorPos--; gCW_Message[gCW_CursorPos] = '\0'; CW_AppendChar('0'); gCW_PrevKey = KEY_0;
+                if (gCW_Message[gCW_CursorPos - 1] == ' ')
+                {
+                    // Replace space with '0'
+                    gCW_Message[gCW_CursorPos - 1] = '0';
+                    gCW_PrevLetter = 1;
+                }
+                else
+                {
+                    // Append new space
+                    CW_AppendChar(' ');
+                    gCW_PrevLetter = 0;
+                }
             }
             else
             {
-                CW_AppendChar(' '); gCW_PrevKey = KEY_0; gCW_PrevLetter = 0;
+                // First press: append space
+                CW_AppendChar(' ');
+                gCW_PrevKey = KEY_0; gCW_PrevLetter = 0;
             }
             gCW_KeyTick = 1; CW_Render(); break;
         }
-        case KEY_UP: gCW_PrevKey = 0; gCW_PrevLetter = 0; gCW_KeyTick = 0; CW_DeleteChar(); CW_Render(); break;
-        case KEY_DOWN: gCW_PrevKey = 0; gCW_PrevLetter = 0; gCW_KeyTick = 0; CW_AppendChar(' '); CW_Render(); break;
+        case KEY_UP:
+            // Only on press (not release) to avoid double-delete
+            if (bKeyPressed) { gCW_PrevKey = 0; gCW_PrevLetter = 0; gCW_KeyTick = 0; CW_DeleteChar(); CW_Render(); }
+        break;
+        case KEY_DOWN:
+            // Only on press (not release) to avoid double-space
+            if (bKeyPressed) { gCW_PrevKey = 0; gCW_PrevLetter = 0; gCW_KeyTick = 0; CW_AppendChar(' '); CW_Render(); }
+        break;
         case KEY_SIDE2: gCW_UpperCase = !gCW_UpperCase; CW_Render(); AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL); break;
-        case KEY_STAR: gCW_UpperCase = !gCW_UpperCase; CW_Render(); AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL); break;
-        case KEY_MENU: gRequestDisplayScreen = DISPLAY_MENU; break;
+        // KEY_STAR intentionally removed to avoid double-toggle with KEY_SIDE2 long-press
+        case KEY_MENU:
+            if (!bKeyHeld && bKeyPressed)
+            {
+                // Initial press - reset flag to allow new long-press detection
+                gCW_MenuLongHandled = false;
+            }
+            else if (!bKeyPressed && !bKeyHeld)
+            {
+                // Short press release - open menu only if long-press wasn't handled
+                if (!gCW_MenuLongHandled)
+                {
+                    gRequestDisplayScreen = DISPLAY_MENU;
+                }
+                gCW_MenuLongHandled = false;
+            }
+            break;
         case KEY_SIDE1: gCW_CursorPos = 0; gCW_Message[0] = '\0'; gCW_PrevKey = 0; gCW_PrevLetter = 0; CW_Render(); AUDIO_PlayBeep(BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL); break;
         case KEY_F:
             if (!bKeyHeld) { gCW_CursorPos = 0; gCW_Message[0] = '\0'; gCW_PrevKey = 0; gCW_PrevLetter = 0; CW_Render(); }

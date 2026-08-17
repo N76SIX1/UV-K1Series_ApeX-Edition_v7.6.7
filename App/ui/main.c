@@ -68,6 +68,21 @@ center_line_t center_line = CENTER_LINE_NONE;
     {
         return (gEeprom.DUAL_WATCH == DUAL_WATCH_OFF) && (gEeprom.CROSS_BAND_RX_TX == CROSS_BAND_OFF);
     }
+
+    // Position-based RX LED: Upper VFO (A) = GREEN, Lower VFO (B) = YELLOW
+    // Note: During TRANSMIT, the RED LED is owned by TX and must not be turned off here.
+    void UI_MAIN_SetRxLed(bool bOn)
+    {
+        if (!bOn) {
+            BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+            if (gCurrentFunction != FUNCTION_TRANSMIT)
+                BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, false);
+            return;
+        }
+        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+        if (gCurrentFunction != FUNCTION_TRANSMIT)
+            BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, (gEeprom.RX_VFO == 1));
+    }
 #endif
 
 #ifdef ENABLE_FEAT_N7SIX_SCAN_PROGRESS
@@ -716,73 +731,115 @@ static uint8_t log2_approx(unsigned int value) {
     }
     return log;
 }
+
+// Smooth audio level with symmetric rise/fall rates
+static uint8_t SmoothAudioLevel(uint8_t target, uint8_t current)
+{
+    // Rise quickly (2 bars per frame), fall slowly (1 bar per frame)
+    const uint8_t rise_rate = 2;
+    const uint8_t fall_rate = 1;
+    
+    if (target > current) {
+        return current + MIN(target - current, rise_rate);
+    } else if (target < current) {
+        return current - MIN(current - target, fall_rate);
+    }
+    return current;
+}
 #endif
 
 #ifdef ENABLE_AUDIO_BAR
 
 void UI_DisplayAudioBar(void)
 {
-    if (gSetting_mic_bar)
-    {
-        if(gLowBattery && !gLowBatteryConfirmed)
+    static uint8_t  barsOld = 0;
+    static bool     wasPttPressed = false;
+    static uint8_t  txWarmupFrames = 0;
+    
+    // Reset bar level when PTT is first pressed to avoid initial peak spike
+    if (gPttIsPressed && !wasPttPressed) {
+        barsOld = 0;
+        txWarmupFrames = 10;   // skip first 10 frames (~500ms at 50ms/frame)
+        wasPttPressed = true;
+    } else if (!gPttIsPressed) {
+        wasPttPressed = false;
+        txWarmupFrames = 0;
+    }
+    
+    if (!gSetting_mic_bar)
+        return;
+    
+    // Skip first frames after PTT so the BK4819 audio DSP path
+    // (mic preamp, modulator, CTCSS/DCS injection, TX link) can settle.
+    // Reading REG_64 (VoiceAmplitudeOut) too early returns transient spikes.
+    if (gCurrentFunction == FUNCTION_TRANSMIT) {
+        if (txWarmupFrames > 0) {
+            txWarmupFrames--;
             return;
+        }
+    }
+
+    if(gLowBattery && !gLowBatteryConfirmed)
+        return;
 
 #ifdef ENABLE_FEAT_N7SIX
-        RxBlinkLed = 0;
-        RxBlinkLedCounter = 0;
-        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
-        unsigned int line;
-        if (isMainOnly())
-        {
-            line = 5;
-        }
-        else
-        {
-            line = 3;
-        }
+    RxBlinkLed = 0;
+    RxBlinkLedCounter = 0;
+    UI_MAIN_SetRxLed(false);
+    unsigned int line;
+    if (isMainOnly())
+    {
+        line = 5;
+    }
+    else
+    {
+        line = 3;
+    }
 #else
-        const unsigned int line = 3;
+    const unsigned int line = 3;
 #endif
 
-        if (gCurrentFunction != FUNCTION_TRANSMIT ||
-            gScreenToDisplay != DISPLAY_MAIN
+    if (gCurrentFunction != FUNCTION_TRANSMIT ||
+        gScreenToDisplay != DISPLAY_MAIN
 #ifdef ENABLE_DTMF_CALLING
-            || gDTMF_CallState != DTMF_CALL_STATE_NONE
+        || gDTMF_CallState != DTMF_CALL_STATE_NONE
 #endif
 #ifdef ENABLE_FEAT_N7SIX_CW
-            || CW_IsActive()
+        || CW_IsActive()
 #endif
-            )
-        {
-            return;  // screen is in use
-        }
+        )
+    {
+        return;  // screen is in use
+    }
 
 #if defined(ENABLE_ALARM) || defined(ENABLE_TX1750)
-        if (gAlarmState != ALARM_STATE_OFF)
-            return;
+    if (gAlarmState != ALARM_STATE_OFF)
+        return;
 #endif
-        static uint8_t barsOld = 0;
-        const uint8_t thresold = 18; // arbitrary thresold
-        //const uint8_t barsList[] = {0, 0, 0, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 25};
-        const uint8_t barsList[] = {0, 0, 0, 1, 2, 3, 5, 7, 9, 12, 15, 18, 21, 25, 25, 25};
-        uint8_t logLevel;
-        uint8_t bars;
+    
+    const uint8_t thresold = 18; // arbitrary thresold
+    const uint8_t barsList[] = {0, 0, 0, 1, 2, 3, 5, 7, 9, 12, 15, 18, 21, 25, 25, 25};
+    uint8_t logLevel;
+    uint8_t bars;
 
-        unsigned int voiceLevel  = BK4819_GetVoiceAmplitudeOut();  // 15:0
+    unsigned int voiceLevel  = BK4819_GetVoiceAmplitudeOut();  // 15:0
 
-        voiceLevel = (voiceLevel >= thresold) ? (voiceLevel - thresold) : 0;
-        logLevel = log2_approx(MIN(voiceLevel * 16, 32768u) + 1);
-        bars = barsList[logLevel];
-        barsOld = (barsOld - bars > 1) ? (barsOld - 1) : bars;
+    voiceLevel = (voiceLevel >= thresold) ? (voiceLevel - thresold) : 0;
+    logLevel = log2_approx(MIN(voiceLevel * 16, 32768u) + 1);
+    bars = barsList[logLevel];
+    
+    // Use symmetric smoothing for fluid animation
+    barsOld = SmoothAudioLevel(bars, barsOld);
 
-        uint8_t *p_line = gFrameBuffer[line];
-        memset(p_line, 0, LCD_WIDTH);
+    uint8_t *p_line = gFrameBuffer[line];
+    
+    // Only clear the bar region to reduce flicker
+    memset(p_line + 2, 0, 125);
 
-        DrawLevelBar(2, line, barsOld, 25);
+    DrawLevelBar(2, line, barsOld, 25);
 
-        if (gCurrentFunction == FUNCTION_TRANSMIT)
-            ST7565_BlitFullScreen();
-    }
+    // Use faster line-by-line blit instead of full screen
+    ST7565_BlitLine(line);
 }
 #endif
 
@@ -866,7 +923,7 @@ void UI_DisplayAudioScope(void)
 #ifdef ENABLE_FEAT_N7SIX
     RxBlinkLed = 0;
     RxBlinkLedCounter = 0;
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+    UI_MAIN_SetRxLed(false);
     const unsigned int line = isMainOnly() ? 5 : 3;
 #else
     const unsigned int line = 3;
@@ -948,15 +1005,18 @@ void DisplayRSSIBar(const bool now)
     }
 
     //char rx[4];
-    //sprintf(String, "%d", RxBlink);
-    //UI_PrintStringSmallBold(String, 80, 0, RxLine);
 
     if(RxLine >= 0 && center_line != CENTER_LINE_IN_USE)
     {
         static bool clean = false;
+        static uint8_t blinkDivide = 0;
         uint8_t *p_line0 = gFrameBuffer[RxLine + 0];
 
-        clean = !clean;
+        // Toggle every other 500ms call (1000ms blink rate) to reduce visual distraction
+        if (++blinkDivide >= 2) {
+            blinkDivide = 0;
+            clean = !clean;
+        }
 
         if(clean) {
             for(uint8_t i = 0; i < sizeof(BITMAP_VFO_Default); i++)
@@ -1196,14 +1256,14 @@ void UI_MAIN_TimeSlice500ms(void)
                 {
                     if(gSetting_set_eot > 1 )
                     {
-                        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+                        UI_MAIN_SetRxLed(false);
                     }
                 }
                 else
                 {
                     if(gSetting_set_eot > 1 )
                     {
-                        BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+                        UI_MAIN_SetRxLed(true);
                     }
 
                     if(gSetting_set_eot == 1 || gSetting_set_eot == 3)
@@ -1964,23 +2024,36 @@ void UI_DisplayMain(void)
                     const FREQ_Config_t *pConfig = (mode == VFO_MODE_TX) ? vfoInfo->pTX : vfoInfo->pRX;
                     const unsigned int code_type = pConfig->CodeType;
 #ifdef ENABLE_FEAT_N7SIX
-                    const char *code_list[] = {"", "  TN", "DCR", "DCS"};
+    const char *code_list[] = {"", "TTN", "DCR", "DCS"};
 #else
-                    const char *code_list[] = {"", "  TN", "DCR", "DCS"};
+    const char *code_list[] = {"", "CT", "DCR", "DCS"};
 #endif
-                    if (code_type < ARRAY_SIZE(code_list))
-                        s = code_list[code_type];
-                
-                    // Replace "CT" with "TN" or "TSQ" based on TX/RX CTCSS configuration
-                    if (code_type == 1) { // CTCSS
-                        const bool tx_has_ctcss = vfoInfo->pTX->CodeType == 1;
-                        const bool rx_has_ctcss = vfoInfo->pRX->CodeType == 1;
-                        if (tx_has_ctcss && rx_has_ctcss) {
-                            s = "TSQ"; // Both TX and RX CTCSS enabled
-                        } else if (tx_has_ctcss) {
-                            s = " TN"; // Only TX CTCSS enabled
-                        }
-                    }
+
+    if (code_type < ARRAY_SIZE(code_list))
+        s = code_list[code_type];
+
+    // Replace CTCSS label based on state (TX vs RX)
+    if (code_type == 1) { // CTCSS
+        const bool tx_has_ctcss = (vfoInfo->pTX->CodeType == 1);
+        const bool rx_has_ctcss = (vfoInfo->pRX->CodeType == 1);
+
+        // Check if the radio is currently in Transmit mode
+        const bool is_transmitting = (gCurrentFunction == FUNCTION_TRANSMIT);
+
+        if (is_transmitting) {
+            // When actively transmitting, show TTN if TX tone is active
+            if (tx_has_ctcss) {
+                s = "TTN";
+            }
+        } else {
+            // In Standby/RX mode
+            if (tx_has_ctcss && rx_has_ctcss) {
+                s = "TSQ"; // Both TX and RX CTCSS set
+            } else if (tx_has_ctcss) {
+                s = "TTN"; // TX tone only
+            }
+        }
+    }
 #ifdef ENABLE_FEAT_N7SIX
                     if(gCurrentFunction != FUNCTION_TRANSMIT || activeTxVFO != vfo_num)
                         t = gModulationStr[mod];

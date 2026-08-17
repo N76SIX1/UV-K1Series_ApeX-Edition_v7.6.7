@@ -1,7 +1,29 @@
 # Recommendation Safety Analysis
 
 > **Question:** Are the safety recommendations safe to implement?  
-> **Date:** 2026-06-26
+> **Date:** 2026-06-26  
+> **Update (2026-08-06):** v7.6.9D changes documented below.
+
+---
+
+## v7.6.9D Updates (2026-08-06)
+
+### Build System
+- **Stock/NOGIT variant removed** — repository now builds exclusively as ApeX Edition
+- **All working ApeX features restored** — charging, CTCSS tail phase shift, charge level display, NOAA, alarm, DTMF calling
+- **Conflicting features disabled** — `ENABLE_REGA`, `ENABLE_EXTRA_UART_CMD`
+
+### Performance
+- **K5Viewer stuttering** — update interval reduced to 2s to minimize ~424ms UART blocking
+- **Audio bar smoothness** — complete overhaul of `UI_DisplayAudioBar()`:
+  - Update rate 150ms → 50ms
+  - Symmetric smoothing added
+  - Partial line clear reduces flicker
+  - Line-only blit replaces full-screen blit
+  - TX warm-up period eliminates initial peak spike from BK4819 DSP settling
+
+### BUILD_ID
+- **Verified** BUILD_ID is a Unix timestamp in hex (not a git hash) when no `.git` directory exists
 
 ---
 
@@ -239,6 +261,32 @@ while (1) {
 
 ---
 
+## Implementation Status (2026-08-01)
+
+The following recommendations were reviewed for EEPROM/calibration/logic safety and implemented:
+
+| Recommendation | Status | Notes |
+|---------------|--------|-------|
+| Document SPI timing | ✅ Already documented | No NOP loops remained - timing verified at 48 MHz |
+| ISR safety invariant comment | ✅ **IMPLEMENTED** | Added to `st7565.h:27-32` and `waterfall.h:33-36` |
+| `#define` for magic SPI addr | ✅ Already existed | `SPECTRUM_SETTINGS_SPI_ADDR` in `spectrum.h:27` |
+| gScanRangeStart/Stop validation | ⏳ Deferred | Requires spectrum.c scan-range test |
+| Centralize frequency clamp | ✅ **IMPLEMENTED** | `FREQUENCIES_ClampGlobal()` / `FREQUENCIES_ClampToBand()` in `frequencies.c:19-30` + `F_MIN`/`F_MAX` in `frequencies.h:32-33` |
+| Stack painting | ⏳ Deferred | Requires linker script verification |
+| BK4819 readback in DEBUG | ⏳ Deferred | Requires register read-safety audit |
+| I2C EEPROM write-verify | ⏳ Deferred | Requires `eeprom_compat.c` integration + static buffer |
+| IWDG watchdog | ⏳ Deferred | Requires timeout testing on all code paths |
+| Global accessor migration | ❌ NOT SAFE | Requires staged rollout over multiple releases |
+
+### Additional Fixes Applied (Not in original recommendation list)
+
+1. **K5Viewer rate limiting** (`app.c:1650-1680`) - Fixed key stutter by limiting to 1Hz
+2. **Tail tone reduction** (`radio.c:1331`) - Reduced 200ms → 100ms (industry standard)
+3. **Waterfall NULL deref fix** (`waterfall.c:68-71`) - Added `gRxVfo` check
+4. **Waterfall OOB fix** (`waterfall.c:197`) - Added `peakIndex` bounds check
+
+---
+
 ## Final Verdict
 
 **6 recommendations are zero/low risk** and safe to implement immediately with basic review.  
@@ -246,3 +294,5 @@ while (1) {
 **1 recommendation is long-term architecture** (global accessors) requiring staged rollout.
 
 The firmware is already production-safe. These recommendations are **defensive improvements**, not correctness fixes.
+
+**Update (2026-08-01):** 3 recommendations implemented, 6 deferred (safe to implement later), 1 not recommended.

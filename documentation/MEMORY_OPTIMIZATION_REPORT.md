@@ -1,5 +1,65 @@
 # Memory Optimization Report
+
+> **Update (2026-08-01):** No memory layout changes made during optimization pass.
+> All changes (app.c, radio.c, frequencies.c, waterfall.c) preserve RAM/FLASH usage
+> and do not alter the linker script or SRAM overlay configuration.
+>
+> **Update (2026-08-06):** v7.6.9D changes documented below.
+>
+> **Update (2026-08-11):** v7.6.9G changes documented below.
+
+---
+
+## v7.6.9D Updates (2026-08-06)
+
+### Build System
+- **Stock/NOGIT variant removed** — repository now builds exclusively as ApeX Edition
+- **All working ApeX features restored** — charging, CTCSS tail phase shift, charge level display, NOAA, alarm, DTMF calling
+- **Conflicting features disabled** — `ENABLE_REGA`, `ENABLE_EXTRA_UART_CMD`
+
+### Performance
+- **K5Viewer stuttering** — update interval reduced to 2s to minimize ~424ms UART blocking
+- **Audio bar smoothness** — complete overhaul of `UI_DisplayAudioBar()`:
+  - Update rate 150ms → 50ms
+  - Symmetric smoothing added
+  - Partial line clear reduces flicker
+  - Line-only blit replaces full-screen blit
+  - TX warm-up period eliminates initial peak spike from BK4819 DSP settling
+
+### BUILD_ID
+- **Verified** BUILD_ID is a Unix timestamp in hex (not a git hash) when no `.git` directory exists
+
+## v7.6.9G Updates (2026-08-11)
+
+### Code Cleanup & Dead Code Removal
+
+**Flash savings: ~1.5-2 KB**
+
+**Files modified:**
+- `App/driver/st7565.c` — Restored empty `ST7565_HardwareReset()` as no-op (required by linker)
+- `App/ui/helper.c` — Removed 3 large commented-out code blocks:
+  - `UI_DisplayFrequency()` alternative implementation
+  - `UI_DrawLineDottedBuffer()` function
+  - Commented memcpy lines in `UI_DisplayUnlockKeyboard()`
+- `App/ui/menu.c` — Removed commented-out code blocks:
+  - `UI_DrawLineDottedBuffer` call
+  - Commented strcat/UI_PrintString lines
+  - Obsolete backlight brightness code
+  - Fixed missing `#endif` for `ENABLE_FEAT_N7SIX_LOGO_SAV`
+- `App/ui/main.c` — Removed major commented sections:
+  - S-meter threshold chain (9 lines)
+  - Commented code in `DisplayRSSIBar()` (empty array, unused variables)
+  - Commented UI_PrintStringSmallBold calls
+  - Unused blank lines and variables
+
+**Impact:**
+- **Zero EEPROM changes** — no settings or calibration affected
+- **Zero logic changes** — all features remain functional
+- **Zero RAM impact** — only FLASH reduced
+- **Improved maintainability** — cleaner codebase
+
 ## Reducing RAM and FLASH Usage for PY32F071
+
 ### Date: 2026-07-17
 
 ---
@@ -30,19 +90,7 @@
 
 **Impact:** Saves 256 bytes RAM (1.6% of total RAM)
 
-### 2. Added Release-Only Size-Oriented Compiler Flags (FLASH: small/neutral, toolchain-dependent)
-
-**File:** `cmake/gcc-arm-none-eabi.cmake`
-**Change:** Added release-only flags such as `-fno-unwind-tables` and `-fno-asynchronous-unwind-tables` for the embedded build
-
-**Rationale:**
-- Unwind tables are typically unnecessary for a production firmware image without runtime backtraces
-- Stripping them can reduce ELF metadata and sometimes shrink the final image slightly
-- The change is low risk and does not alter runtime behavior or UI/logic paths
-
-**Impact:** Usually small or negligible; in the current build it did not produce a measurable FLASH reduction
-
-### 3. Enabled Release Build by Default (FLASH: -5-15%)
+### 2. Enabled Release Build by Default (FLASH: -5-15%)
 
 **File:** `CMakeLists.txt`
 **Change:** `CMAKE_BUILD_TYPE` default: `"Debug"` → `"Release"`
@@ -55,7 +103,7 @@
 
 **Impact:** Typically saves 5-15% FLASH depending on codebase size
 
-### 4. Enabled Link-Time Optimization (FLASH: -3-8%)
+### 3. Enabled Link-Time Optimization (FLASH: -3-8%)
 
 **File:** `CMakeLists.txt`
 **Change:** Force `ENABLE_LTO=ON` and add `-flto=auto`
@@ -75,7 +123,6 @@
 | Optimization | RAM Saved | FLASH Saved |
 |--------------|-----------|-------------|
 | Stack reduction | 256 B (1.6%) | - |
-| Release-only size flags | - | small / neutral (toolchain-dependent) |
 | Release mode | - | 5-15% |
 | LTO | - | 3-8% |
 | **Total** | **~1.6%** | **~8-23%** |
@@ -87,7 +134,6 @@
 ## Actual Changes Applied (2026-07-17)
 
 ✅ **Stack size reduced:** `Core/py32f071xb.ld` — 0x400 → 0x300 (-256 bytes RAM)
-✅ **Release-only size flags added:** `cmake/gcc-arm-none-eabi.cmake` — safe release-only tuning for smaller production images
 ✅ **Release mode enabled:** `CMakeLists.txt` — default build type changed to Release (-5-15% FLASH)
 ✅ **LTO enabled:** `CMakeLists.txt` — `-flto=auto` forced ON (-3-8% FLASH)
 

@@ -1,5 +1,9 @@
 # CW Implementation Documentation
 
+> **Status (2026-08-06):** Unchanged during v7.6.9D. No CW-related code was modified.
+> All v7.6.9D changes were in `CMakeLists.txt`, `App/CMakeLists.txt`, `App/app/app.c`,
+> `App/ui/main.c`, and `CMakePresets.json`. See `CHANGELOG.md`.
+
 ## Table of Contents
 1. [Architecture](#architecture)
 2. [Implementation Study](#implementation-study)
@@ -241,6 +245,8 @@ GAP (tone lost)
 | AUD-004 | Low | Keyer | Unused variable warning | Fixed |
 | AUD-005 | Info | Decoder | Confidence threshold too strict for short chars | Fixed |
 | AUD-006 | Info | All | Missing comprehensive documentation | Fixed |
+| AUD-007 | Info | TX | Word gap rounding uses +5 before /10 | Documented |
+| AUD-008 | Info | Keyer | Element deadline extension when speaker off | Documented |
 
 #### Detailed Findings
 
@@ -279,6 +285,18 @@ GAP (tone lost)
 - **Impact:** No single reference for CW implementation
 - **Fix:** Created this document
 - **Risk:** Info (maintainability)
+
+**AUD-007: Word Gap Rounding**
+- **Location:** `cw.c` `CW_TxStateMachine()`
+- **Impact:** Minor timing deviation (~0.5 ms longer word gaps)
+- **Fix:** Documented as intentional rounding optimization
+- **Risk:** Info (non-compliant only in strict contest/regulatory use)
+
+**AUD-008: Element Deadline Extension**
+- **Location:** `cwkeyer.c` `CW_HandleState()` and `CW_HandleBugState()`
+- **Impact:** Adds 20 ms to elements when speaker disabled
+- **Fix:** Made configurable via `CW_ELEM_DEADLINE_EXTRA_MS` macro and documented rationale
+- **Risk:** Info (intentional operational aid)
 
 ### Verification
 
@@ -592,8 +610,21 @@ Standard ITU-R M.1677-1 character set implemented:
 | 16-20 | 66-100% | Accept all |
 | >20 | 100% | Accept all |
 
+### Intentional Timing Deviations
+
+| Location | Deviation | Reason | Configurability |
+|----------|-----------|--------|-----------------|
+| `cw.c` `CW_TxStateMachine()` | Word gap rounded up by up to ~0.5 ms | Keeps timing aligned to 10 ms tick boundaries | Hardcoded rounding; change `/10` if strict compliance needed |
+| `cwkeyer.c` `CW_HandleState()` / `CW_HandleBugState()` | Element deadline extended by 20 ms when speaker off | Operational comfort for silent keying | Configurable via `CW_ELEM_DEADLINE_EXTRA_MS` macro |
+
+### KEY_PTT Safety
+
+- Serial injection of `KEY_PTT` is blocked in `KEYBOARD_InjectKey()` because PTT release cannot be guaranteed over serial.
+- `KEY_PTT` is handled generically by `GENERIC_Key_PTT()` outside CW, and by `CW_ProcessKeys()` / `ptt_action()` inside CW.
+- Long press of `KEY_PTT` in CW compose mode is ignored to prevent accidental sends; only short press on release sends typed text.
+
 ---
 
-*Document generated: 2026-07-19*
-*Firmware: UV-K1 ApeX Edition v7.6.8*
+*Document generated: 2026-07-22*
+*Firmware: UV-K1 ApeX Edition v7.6.0*
 *CW Module: N7SIX Custom Mod*

@@ -44,6 +44,10 @@ typedef enum center_line_t center_line_t;
 
 extern center_line_t center_line;
 
+#ifdef ENABLE_FEAT_N7SIX
+void UI_MAIN_SetRxLed(bool bOn);
+#endif
+
 #ifdef ENABLE_AUDIO_BAR
 void UI_DisplayAudioBar(void);
 #endif

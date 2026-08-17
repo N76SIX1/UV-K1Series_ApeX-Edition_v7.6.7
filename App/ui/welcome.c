@@ -283,7 +283,7 @@ void UI_DisplayWelcome(void)
 
             if(strlen(WelcomeString1) == 0)
             {
-                strcpy(WelcomeString1, "BIENVENUE");
+                strcpy(WelcomeString1, "MABUHAY!");
             }
         }
 
@@ -291,17 +291,16 @@ void UI_DisplayWelcome(void)
         UI_PrintString(WelcomeString1, 0, 127, 2, 10);
 
 #ifdef ENABLE_FEAT_N7SIX
-        UI_PrintStringSmallNormal(Version, 0, 128, 4);
+        // 1. Render Version string first
+        UI_PrintStringSmallNormal(Version, 0, 127, 4);
 
-        UI_DrawLineBuffer(gFrameBuffer, 0, 35, 18, 35, 1);
-        gFrameBuffer[4][19] ^= 0x7F;
-        for (uint8_t x = 20; x < 108; x++)
+        // 2. Draw static full-width background for the version string
+        //    Covers full horizontal width (0-127), maintains 2 rows height (rows 3-4)
+        for (uint8_t x = 0; x < 128; x++)
         {
             gFrameBuffer[4][x] ^= 0xFF;
             gFrameBuffer[3][x] ^= 0x80;
         }
-        gFrameBuffer[4][108] ^= 0x7F;
-        UI_DrawLineBuffer(gFrameBuffer, 109, 35, 127, 35, 1);
 
         /*
         #ifdef ENABLE_FEAT_N7SIX_MEM

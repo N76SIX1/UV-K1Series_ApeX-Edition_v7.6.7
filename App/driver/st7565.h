@@ -24,6 +24,10 @@
 #define LCD_HEIGHT       64
 #define FRAME_LINES 7
 
+/* INVARIANT: gFrameBuffer and gStatusLine are ONLY accessed
+ * from the main loop (UI render/Tick). No ISR, DMA, or nested
+ * context reads or writes these buffers. If adding DMA SPI or
+ * USB ISR access, you MUST add synchronization. */
 extern uint8_t gStatusLine[LCD_WIDTH];
 extern uint8_t gFrameBuffer[FRAME_LINES][LCD_WIDTH];
 

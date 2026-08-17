@@ -66,6 +66,8 @@ static int rssiToDbm(uint16_t rssi)
 {
     if (rssi == WATERFALL_RSSI_MAX)
         return waterfallDbMin - 10; /* well below range -> level 0 */
+    if (gRxVfo == NULL)
+        return waterfallDbMin; /* safe fallback if VFO not initialized */
     return (int)(rssi >> 1) - 160 + dBmCorrTable[gRxVfo->Band];
 }
 
@@ -194,7 +196,7 @@ void WATERFALL_PushRowListen(const uint16_t *rssiRow, uint16_t bars,
             // Persistence: decay from full-brightness to background across
             // the remaining cycles so the signal fades smoothly instead
             // of vanishing in one step.
-            uint16_t persistRssi = rssiRow[peakIndex];
+            uint16_t persistRssi = (peakIndex < bars) ? rssiRow[peakIndex] : WATERFALL_RSSI_MAX;
             if (persistRssi == WATERFALL_RSSI_MAX)
                 persistRssi = rssiA; // fall back to interpolated value
             if (persistRssi == WATERFALL_RSSI_MAX)
@@ -203,9 +205,11 @@ void WATERFALL_PushRowListen(const uint16_t *rssiRow, uint16_t bars,
             uint8_t fadeLevel = dbmToLevel(rssiToDbm(rssi));
             // Linearly interpolate between signal strength and background
             // based on remaining persistence cycles.
+            // Use (a + b + 1) / 2 rounding to avoid the middle step
+            // collapsing to the final step when levels differ by 1.
             uint8_t decay = (PERSIST_CYCLES - persistCount);
             level = (decay == 0) ? signalLevel :
-                    (decay == 1) ? (fadeLevel + signalLevel) / 2 :
+                    (decay == 1) ? (fadeLevel + signalLevel + 1) / 2 :
                     fadeLevel;
         }
         else if (col >= peakCol - 1 && col <= peakCol + 1 &&

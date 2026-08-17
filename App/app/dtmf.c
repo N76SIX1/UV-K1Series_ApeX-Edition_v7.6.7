@@ -264,6 +264,9 @@ void DTMF_HandleRequest(void)
 
         snprintf(String, sizeof(String), "%s%c%s", gEeprom.ANI_DTMF_ID, gEeprom.DTMF_SEPARATE_CODE, gEeprom.KILL_CODE);
 
+        if (strlen(String) > gDTMF_RX_index)
+            return;  // string too long to match
+
         Offset = gDTMF_RX_index - strlen(String);
 
         if (CompareMessage(gDTMF_RX + Offset, String, strlen(String), true))
@@ -305,6 +308,9 @@ void DTMF_HandleRequest(void)
 
         snprintf(String, sizeof(String), "%s%c%s", gEeprom.ANI_DTMF_ID, gEeprom.DTMF_SEPARATE_CODE, gEeprom.REVIVE_CODE);
 
+        if (strlen(String) > gDTMF_RX_index)
+            return;  // string too long to match
+
         Offset = gDTMF_RX_index - strlen(String);
 
         if (CompareMessage(gDTMF_RX + Offset, String, strlen(String), true))
@@ -328,6 +334,9 @@ void DTMF_HandleRequest(void)
     if (gDTMF_RX_index >= 2)
     {   // look for ACK reply
         char *pPrintStr = "AB";
+
+        if (strlen(pPrintStr) > gDTMF_RX_index)
+            return;  // string too long to match
 
         Offset = gDTMF_RX_index - strlen(pPrintStr);
 
@@ -353,6 +362,9 @@ void DTMF_HandleRequest(void)
 
         snprintf(String, sizeof(String), "%s%c%s", gDTMF_String, gEeprom.DTMF_SEPARATE_CODE, "AAAAA");
 
+        if (strlen(String) > gDTMF_RX_index)
+            return;  // string too long to match
+
         Offset = gDTMF_RX_index - strlen(String);
 
         if (CompareMessage(gDTMF_RX + Offset, String, strlen(String), false))
@@ -374,6 +386,9 @@ void DTMF_HandleRequest(void)
         gDTMF_IsGroupCall = false;
 
         snprintf(String, sizeof(String), "%s%c", gEeprom.ANI_DTMF_ID, gEeprom.DTMF_SEPARATE_CODE);
+
+        if (strlen(String) + 3 > gDTMF_RX_index)
+            return;  // string too long to match
 
         Offset = gDTMF_RX_index - strlen(String) - 3;
 

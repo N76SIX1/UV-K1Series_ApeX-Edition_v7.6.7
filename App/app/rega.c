@@ -53,11 +53,13 @@
 #include "settings.h"
 #include "functions.h"
 #include "driver/bk4819.h"
+#include "driver/keyboard.h"
 #include "driver/st7565.h"
 #include "driver/system.h"
 #include "driver/gpio.h"
 #include "bsp/dp32g030/gpio.h"
 #include "ui/helper.h"
+#include "ui/main.h"
 #include "ui/ui.h"
 
 
@@ -113,13 +115,13 @@ void REGA_TransmitZvei(const uint16_t tones[],const char message[])
     gScreenToDisplay = DISPLAY_REGA;
 
     // Flash the green LED twice
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+    UI_MAIN_SetRxLed(true);
     SYSTEM_DelayMs(70);
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+    UI_MAIN_SetRxLed(false);
     SYSTEM_DelayMs(50);
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+    UI_MAIN_SetRxLed(true);
     SYSTEM_DelayMs(70);
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+    UI_MAIN_SetRxLed(false);
 
     // Select VFO A
     gEeprom.TX_VFO = 0;
@@ -161,7 +163,12 @@ void REGA_TransmitZvei(const uint16_t tones[],const char message[])
     FUNCTION_Select(FUNCTION_TRANSMIT);
 
     // Wait to allow the radio to switch to transmit mode and stabilize the transmitter
-    SYSTEM_DelayMs(ZVEI_PRE_LENGTH_MS);
+    // Poll for EXIT key to allow user cancellation
+    for (uint16_t i = 0; i < ZVEI_PRE_LENGTH_MS / 10; i++) {
+        SYSTEM_DelayMs(10);
+        if (KEYBOARD_GetKey() == KEY_EXIT)
+            goto rega_done;
+    }
 
     // Send out the ZVEI2 tone sequence
     for (int i = 0; i < ZVEI_NUM_TONES; i++)
@@ -171,16 +178,22 @@ void REGA_TransmitZvei(const uint16_t tones[],const char message[])
     }
 
     // Wait to allow the radio to finish transmitting
-    SYSTEM_DelayMs(ZVEI_POST_LENGTH_MS);
+    for (uint16_t i = 0; i < ZVEI_POST_LENGTH_MS / 10; i++) {
+        SYSTEM_DelayMs(10);
+        if (KEYBOARD_GetKey() == KEY_EXIT)
+            goto rega_done;
+    }
+
+rega_done:
 
     // Flash the green LED twice
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+    UI_MAIN_SetRxLed(true);
     SYSTEM_DelayMs(70);
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+    UI_MAIN_SetRxLed(false);
     SYSTEM_DelayMs(70);
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+    UI_MAIN_SetRxLed(true);
     SYSTEM_DelayMs(70);
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+    UI_MAIN_SetRxLed(false);
 
     // Display the normal screen
     gRequestDisplayScreen = DISPLAY_MAIN;

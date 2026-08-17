@@ -18,6 +18,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#define CW_RX_ACTIVATE_TICKS   4
+#define CW_RX_DEACTIVATE_TICKS 8
+
 #ifdef __cplusplus
 extern "C" {
 #endif

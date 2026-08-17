@@ -21,6 +21,7 @@
 #include "settings.h"
 #include "misc.h"
 
+#include "mdc1200.h"
 #include "audio.h"
 
 #include "driver/bk4819.h"
@@ -1756,7 +1757,7 @@ void BK4819_PrepareFSKReceive(void)
     BK4819_WriteRegister(BK4819_REG_59, 0x3068);
 }
 
-static void BK4819_PlayRogerNormal(void)
+static void BK4819_PlayRogerNormal(BK4819_FilterBandwidth_t Bandwidth)
 {
     #if 0
         const uint32_t tone1_Hz = 500;
@@ -1771,13 +1772,17 @@ static void BK4819_PlayRogerNormal(void)
     BK4819_EnterTxMute();
     BK4819_SetAF(BK4819_AF_MUTE);
 
-    BK4819_WriteRegister(BK4819_REG_70, BK4819_REG_70_ENABLE_TONE1 | (66u << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN));
+    const uint8_t rogerToneGain = (Bandwidth == BK4819_FILTER_BW_WIDE) ? 32u : 67u;
+    if (Bandwidth == BK4819_FILTER_BW_WIDE)
+        BK4819_SetFilterBandwidth(BK4819_FILTER_BW_NARROW, true);
+    BK4819_WriteRegister(BK4819_REG_71, scale_freq(tone1_Hz));
 
     BK4819_EnableTXLink();
     SYSTEM_DelayMs(50);
 
-    BK4819_WriteRegister(BK4819_REG_71, scale_freq(tone1_Hz));
-
+    BK4819_WriteRegister(BK4819_REG_70,
+        BK4819_REG_70_ENABLE_TONE1 |
+        (rogerToneGain << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN));
     BK4819_ExitTxMute();
     SYSTEM_DelayMs(80);
     BK4819_EnterTxMute();
@@ -1789,6 +1794,10 @@ static void BK4819_PlayRogerNormal(void)
     BK4819_EnterTxMute();
 
     BK4819_WriteRegister(BK4819_REG_70, 0x0000);
+
+    if (Bandwidth == BK4819_FILTER_BW_WIDE)
+        BK4819_SetFilterBandwidth(Bandwidth, true);
+
     BK4819_WriteRegister(BK4819_REG_30, 0xC1FE);   // 1 1 0000 0 1 1111 1 1 1 0
 }
 
@@ -1841,13 +1850,162 @@ void BK4819_PlayRogerMDC(void)
     BK4819_WriteRegister(BK4819_REG_58, 0x0000);
 }
 
-void BK4819_PlayRoger(void)
+/**
+ * MDC1200_Transmit: Public API for parameterized MDC-1200 transmission
+ * 
+ * v7.6.10A: High-level wrapper that builds frame and transmits via BK4819
+ * Combines frame building with RF transmission for complete MDC-1200 operation
+ */
+MDC1200_Error_t MDC1200_Transmit(const MDC1200_Params_t *params)
+{
+    uint8_t frame[26];
+    size_t frame_len = 0;
+    int status = 0;
+
+    /* Validate input parameters */
+    if (params == NULL) {
+        return MDC1200_ERROR_INVALID_PARAMS;
+    }
+
+    /* Build frame with caller-specified parameters */
+    status = MDC1200_BuildFrame(params->op, params->arg, params->unit_id,
+                                frame, sizeof(frame), &frame_len);
+    if (status != 0) {
+        return MDC1200_ERROR_FRAME_BUILD_FAILED;
+    }
+
+    /* Transmit frame via RF driver. The supported protocol is a single
+     * MDC-1200 burst; legacy long-mode states are normalized to this path. */
+    return BK4819_TransmitMDC1200Frame(frame, frame_len);
+}
+
+/*
+ * BK4819_TransmitMDC1200Frame: Core RF transmission function for MDC-1200 frames
+ * 
+ * This function handles all RF-level transmission details:
+ * - Register configuration for 1200 bps FSK
+ * - FIFO initialization and frame loading
+ * - TX timing and ramp-up/ramp-down
+ * - Single-burst MDC-1200 transmission (the supported protocol mode)
+ * 
+ * v7.6.10A: Parameterized, error-reporting RF transmission
+ * Protocol Reference: BK4819_MDC1200_CONFIGURATION.md (register justification)
+ */
+int BK4819_TransmitMDC1200Frame(const uint8_t *frame, size_t frame_len)
+{
+    struct reg_value {
+        BK4819_REGISTER_t reg;
+        uint16_t value;
+    };
+
+    uint16_t fifo_words[13];
+    size_t fifo_word_count = 0;
+    unsigned int i;
+    int status;
+
+    /* Validate input */
+    if (frame == NULL || frame_len != 26u) {
+        return MDC1200_ERROR_FRAME_BUILD_FAILED;
+    }
+
+    /* Convert frame bytes to FIFO words (internal conversion) */
+    status = MDC1200_BuildFifoWords(frame, frame_len, fifo_words,
+                                   ARRAY_SIZE(fifo_words), &fifo_word_count);
+    if (status != 0) {
+        return MDC1200_ERROR_FIFO_WRITE_FAILED;
+    }
+
+    /*
+     * MDC-1200 RF Configuration for BK4819
+     * Reference: BK4819_MDC1200_CONFIGURATION.md (v7.6.10A)
+     *
+     * Register mapping:
+     * - REG_58 (0x37C3): FSK enable, RX/TX bandwidth FFSK 1200/1800
+     * - REG_72 (0x3065): Tone-2 frequency = 1200 Hz (calculation: 1200 * 65536 / 13MHz)
+     * - REG_70 (0x00E0): Tone-2 gain and enable
+     * - REG_5D (0x1A00): Frame size = 26 bytes (0x1A = 26)
+     * - REG_5A/5B/5C: FIFO sync patterns for frame detection
+     */
+    struct reg_value RogerMDC1200_Configuration[] = {
+        { BK4819_REG_58, 0x37C3 },  // FSK Enable, RX Bandwidth FFSK 1200/1800 (see doc)
+        { BK4819_REG_72, 0x3065 },  // Set Tone-2 to 1200Hz (doc ref: REG_72 calculation)
+        { BK4819_REG_70, 0x00E0 },  // Enable Tone-2 and Set Tone2 Gain (doc ref: REG_70)
+        { BK4819_REG_5D, 0x1A00 },  // 26 bytes frame: 7 preamble + 5 leader + 14 encoded payload
+        { BK4819_REG_59, 0x8068 },  // Clear TX FIFO
+        { BK4819_REG_59, 0x0068 },  // Clear TX FIFO bit unset
+        { BK4819_REG_5A, 0x5555 },  // Standard MDC-1200 sync prefix pattern (doc ref)
+        { BK4819_REG_5B, 0x55AA },  // Standard MDC-1200 sync prefix pattern (doc ref)
+        { BK4819_REG_5C, 0xAA30 },  // FIFO/sync configuration (doc ref: REG_5C)
+    };
+
+    BK4819_SetAF(BK4819_AF_MUTE);
+
+    /* Apply RF configuration */
+    for (i = 0; i < ARRAY_SIZE(RogerMDC1200_Configuration); i++) {
+        BK4819_WriteRegister(RogerMDC1200_Configuration[i].reg,
+                           RogerMDC1200_Configuration[i].value);
+    }
+
+    /* Load frame into TX FIFO */
+    for (i = 0; i < fifo_word_count; ++i) {
+        BK4819_WriteRegister(BK4819_REG_5F, fifo_words[i]);
+    }
+
+    SYSTEM_DelayMs(20);
+    BK4819_WriteRegister(BK4819_REG_59, 0x0868);  // Enable TX
+
+    /*
+     * Single-burst MDC-1200 timing: 26 bytes × 8 bits/byte ÷ 1200 bps = 173.3ms,
+     * plus RF ramp and guard time. This is the supported transmission profile.
+     */
+    SYSTEM_DelayMs(280);
+    BK4819_WriteRegister(BK4819_REG_59, 0x0068);  // Disable TX
+
+    BK4819_WriteRegister(BK4819_REG_70, 0x0000);  // Disable tone
+    BK4819_WriteRegister(BK4819_REG_58, 0x0000);  // Disable FSK
+
+    return MDC1200_ERROR_NONE;
+}
+
+// DEPRECATED: Backward-compatible wrapper - use MDC1200_Transmit() instead
+// v7.6.10A: Now returns int for error reporting
+int BK4819_PlayRogerMDC1200(void)
+{
+    uint8_t frame[26];
+    size_t frame_len;
+    
+    /* Build frame with radio's configured MDC parameters */
+    if (MDC1200_BuildFrame(gEeprom.MDC_DefaultOp, gEeprom.MDC_DefaultArg,
+                           gEeprom.MDC_UnitID, frame, sizeof(frame), &frame_len) != 0) {
+        return MDC1200_ERROR_FRAME_BUILD_FAILED;
+    }
+    
+    return BK4819_TransmitMDC1200Frame(frame, frame_len);
+}
+
+// DEPRECATED: Backward-compatible wrapper - use MDC1200_Transmit() instead
+// v7.6.10A: Now returns int for error reporting
+int BK4819_PlayRogerMDC1200L(void)
+{
+    /* Legacy compatibility path: the old long-burst setting is normalized to the
+     * supported single-burst MDC-1200 frame so EEPROM values remain readable
+     * without exposing the fake long mode in the UI. */
+    return BK4819_PlayRogerMDC1200();
+}
+
+// Updated dispatcher - v7.6.10A: returns int for error reporting
+int BK4819_PlayRoger(BK4819_FilterBandwidth_t Bandwidth)
 {
     if (gEeprom.ROGER == ROGER_MODE_ROGER) {
-        BK4819_PlayRogerNormal();
+        BK4819_PlayRogerNormal(Bandwidth);
+        return MDC1200_ERROR_NONE;
     } else if (gEeprom.ROGER == ROGER_MODE_MDC) {
         BK4819_PlayRogerMDC();
+        return MDC1200_ERROR_NONE;
+    } else if (gEeprom.ROGER == ROGER_MODE_MDC_1200) {
+        return BK4819_PlayRogerMDC1200();
     }
+    return MDC1200_ERROR_NONE;
 }
 
 void BK4819_Enable_AfDac_DiscMode_TxDsp(void)

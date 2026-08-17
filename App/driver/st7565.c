@@ -34,7 +34,7 @@
 uint8_t gStatusLine[LCD_WIDTH];
 uint8_t gFrameBuffer[FRAME_LINES][LCD_WIDTH];
 
-static void SPI_Init()
+static void SPI_Init(void)
 {
     LL_APB1_GRP2_EnableClock(LL_APB1_GRP2_PERIPH_SPI1);
     LL_IOP_GRP1_EnableClock(LL_IOP_GRP1_PERIPH_GPIOA);
@@ -97,13 +97,21 @@ static inline void A0_Reset()
 
 static uint8_t SPI_WriteByte(uint8_t Value)
 {
-    while (!LL_SPI_IsActiveFlag_TXE(SPIx))
+    uint32_t timeout;
+
+    timeout = 100000;
+    while (!LL_SPI_IsActiveFlag_TXE(SPIx) && --timeout)
         ;
+    if (!timeout)
+        return 0xFF;
 
     LL_SPI_TransmitData8(SPIx, Value);
 
-    while (!LL_SPI_IsActiveFlag_RXNE(SPIx))
+    timeout = 100000;
+    while (!LL_SPI_IsActiveFlag_RXNE(SPIx) && --timeout)
         ;
+    if (!timeout)
+        return 0xFF;
 
     return LL_SPI_ReceiveData8(SPIx);
 }
@@ -205,8 +213,10 @@ void ST7565_FillScreen(uint8_t value)
 {
     CS_Assert();
     for (unsigned i = 0; i < 8; i++) {
-        // TODO: This is wrong
-        DrawLine(0, i, NULL, value);
+        ST7565_SelectColumnAndLine(0 + 4, i);
+        A0_Set();
+        for (unsigned j = 0; j < LCD_WIDTH; j++)
+            SPI_WriteByte(value);
     }
     CS_Release();
 }
@@ -302,7 +312,7 @@ uint8_t cmds[] = {
             ST7565_Cmd(i);
         }
 
-        // TODO: Release CS??
+        CS_Release();
     }
     #endif
 
@@ -313,6 +323,9 @@ uint8_t cmds[] = {
     //#if !defined(ENABLE_SPECTRUM) || !defined(ENABLE_FMRADIO)
     void ST7565_Gauge(uint8_t line, uint8_t min, uint8_t max, uint8_t value)
     {
+        if (line >= FRAME_LINES)
+            return;
+
         gFrameBuffer[line][54] = 0x0c;
         gFrameBuffer[line][55] = 0x12;
 
@@ -367,9 +380,9 @@ void ST7565_Init(void)
     void ST7565_ShutDown(void)
     {
         CS_Assert();
-        ST7565_WriteByte(ST7565_CMD_POWER_CIRCUIT | 0b000);   // VB=0 VR=1 VF=1
+        ST7565_WriteByte(ST7565_CMD_POWER_CIRCUIT | 0b000);   // VB=0 VR=0 VF=0 (all power off)
         ST7565_WriteByte(ST7565_CMD_SET_START_LINE | 0);   // line 0
-        ST7565_WriteByte(ST7565_CMD_DISPLAY_ON_OFF | 0);   // D=1
+        ST7565_WriteByte(ST7565_CMD_DISPLAY_ON_OFF | 0);   // D=0 (display off)
         CS_Release();
     }
 #endif
@@ -387,10 +400,10 @@ void ST7565_FixInterfGlitch(void)
     CS_Release();
 }
 
+
 void ST7565_HardwareReset(void)
 {
-    // Not supported on K1
-    // TODO: Delete this function
+    // Not supported on K1 - no-op
 }
 
 void ST7565_SelectColumnAndLine(uint8_t Column, uint8_t Line)

@@ -50,6 +50,7 @@ typedef enum {
     STATE_KA_1,
     STATE_KA_2,
     STATE_KA_3,
+    STATE_KA_RFLOG,      // UV Studio RF Log feature keepalive (0x05)
     STATE_KEY_1,
     STATE_KEY_2,
     STATE_KEY_3,

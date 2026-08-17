@@ -15,6 +15,7 @@
  */
 
 #include "app/breakout.h"
+#include "ui/main.h"
 
 #ifdef ENABLE_FEAT_N7SIX_SCREENSHOT
 #include "screenshot.h"
@@ -209,13 +210,13 @@ void drawWall() {
 
                 directionBall(brick[i].x, brick[i].w, 2);
 
-                BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, true);
+                UI_MAIN_SetRxLed(true);
                 memset(fb_ptr + 1, 0b00111111, 13);
                 ST7565_BlitLine(brick[i].y / 8);
                 playBeep(600);
                 memset(fb_ptr + 0, 0b00000000, 15);
                 ST7565_BlitLine(brick[i].y / 8);
-                BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+                UI_MAIN_SetRxLed(false);
 
                 if (score % BRICK_NUMBER == 0) {
                     levelCountBreakout++;
@@ -343,7 +344,7 @@ void APP_RunBreakout(void) {
     srand_custom(BK4819_ReadRegister(BK4819_REG_67) & 0x01FF * gBatteryVoltageAverage * gEeprom.VfoInfo[0].pRX->Frequency);
 
     // Init led
-    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
+    UI_MAIN_SetRxLed(false);
 
     // Finish the brightness fade if it is in progress
     BACKLIGHT_UpdateTickless();

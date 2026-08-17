@@ -125,25 +125,26 @@ void UI_PrintStringSmallNormalInverse(const char *pString, uint8_t Start, uint8_
 
     // Now invert the framebuffer bits for the rendered area
     uint8_t len = strlen(pString);
-    uint8_t char_width = 7; // small font is typically 6px wide
+    uint8_t char_width = ARRAY_SIZE(gFontSmall[0]) + 1; // small font width + 1px spacing
 
     uint8_t x_start = Start;
     uint8_t x_end   = Start + (len * char_width) + 1;
 
     if (End != 0 && x_end > End)
         x_end = End;
+    if (x_end >= LCD_WIDTH)
+        x_end = LCD_WIDTH - 1;
 
-    //gFrameBuffer[Line][x_start - 2] ^= 0x3E;
-    gFrameBuffer[Line][x_start - 1] ^= 0x7F;
-    //gFrameBuffer[Line][x_start - 1] ^= 0xFF;
+    if (x_start > 0)
+        gFrameBuffer[Line][x_start - 1] ^= 0x7F;
     for (uint8_t x = x_start; x < x_end; x++)
     {
         gFrameBuffer[Line][x] ^= 0xFF;
-        gFrameBuffer[Line - 1][x] ^= 0x80;
+        if (Line > 0)
+            gFrameBuffer[Line - 1][x] ^= 0x80;
     }
-    //gFrameBuffer[Line][x_end + 0] ^= 0xFF;
-    gFrameBuffer[Line][x_end + 0] ^= 0x7F;
-    //gFrameBuffer[Line][x_end + 1] ^= 0x3E;
+    if (x_end < LCD_WIDTH)
+        gFrameBuffer[Line][x_end] ^= 0x7F;
 }
 
 
@@ -212,45 +213,6 @@ void UI_DisplayFrequency(const char *string, uint8_t X, uint8_t Y, bool center)
     }
 }
 
-/*
-void UI_DisplayFrequency(const char *string, uint8_t X, uint8_t Y, bool center)
-{
-    const unsigned int char_width  = 13;
-    uint8_t           *pFb0        = gFrameBuffer[Y] + X;
-    uint8_t           *pFb1        = pFb0 + 128;
-    bool               bCanDisplay = false;
-
-    if (center) {
-        uint8_t len = 0;
-        for (const char *ptr = string; *ptr; ptr++)
-            if (*ptr != ' ') len++; // Ignores spaces for centering
-
-        X -= (len * char_width) / 2; // Centering adjustment
-        pFb0 = gFrameBuffer[Y] + X;
-        pFb1 = pFb0 + 128;
-    }
-
-    for (; *string; string++) {
-        char c = *string;
-        if (c == '-') c = '9' + 1; // Remap of '-' symbol
-
-        if (bCanDisplay || c != ' ') {
-            bCanDisplay = true;
-            if (c >= '0' && c <= '9' + 1) {
-                memcpy(pFb0 + 2, gFontBigDigits[c - '0'], char_width - 3);
-                memcpy(pFb1 + 2, gFontBigDigits[c - '0'] + char_width - 3, char_width - 3);
-            } else if (c == '.') {
-                memset(pFb1, 0x60, 3); // Replaces the three assignments
-                pFb0 += 3;
-                pFb1 += 3;
-                continue;
-            }
-        }
-        pFb0 += char_width;
-        pFb1 += char_width;
-    }
-}
-*/
 
 void UI_DrawPixelBuffer(uint8_t (*buffer)[128], uint8_t x, uint8_t y, bool black)
 {
@@ -271,27 +233,6 @@ static void sort(int16_t *a, int16_t *b)
 }
 
 #ifdef ENABLE_FEAT_N7SIX
-    /*
-    void UI_DrawLineDottedBuffer(uint8_t (*buffer)[128], int16_t x1, int16_t y1, int16_t x2, int16_t y2, bool black)
-    {
-        if(x2==x1) {
-            sort(&y1, &y2);
-            for(int16_t i = y1; i <= y2; i+=2) {
-                UI_DrawPixelBuffer(buffer, x1, i, black);
-            }
-        } else {
-            const int multipl = 1000;
-            int a = (y2-y1)*multipl / (x2-x1);
-            int b = y1 - a * x1 / multipl;
-
-            sort(&x1, &x2);
-            for(int i = x1; i<= x2; i+=2)
-            {
-                UI_DrawPixelBuffer(buffer, i, i*a/multipl +b, black);
-            }
-        }
-    }
-    */
 
     void PutPixel(uint8_t x, uint8_t y, bool fill) {
       UI_DrawPixelBuffer(gFrameBuffer, x, y, fill);
@@ -328,12 +269,18 @@ static void sort(int16_t *a, int16_t *b)
     void GUI_DisplaySmallestInverse(const char *pString, uint8_t x, uint8_t Line,
                                 bool statusbar, bool fill, uint8_t end)
     {
+        if (x < 2)
+            x = 2;
+
         // First draw the string normally
         GUI_DisplaySmallest(pString, x, (Line * 8) + 1, statusbar, fill);
 
         // Now invert the framebuffer/statusline bits for the rendered area
         uint8_t start = (x - 2);
         uint8_t *buffer = statusbar ? gStatusLine : gFrameBuffer[Line];
+
+        if (end >= LCD_WIDTH)
+            end = LCD_WIDTH - 1;
 
         buffer[start] ^= 0x3E;
         for (uint8_t i = start + 1; i < end; i++) {
@@ -345,17 +292,7 @@ static void sort(int16_t *a, int16_t *b)
     void UI_DisplayUnlockKeyboard(uint8_t shift) {
         if (gEeprom.KEY_LOCK && gKeypadLocked > 0)
         {   // tell user how to unlock the keyboard
-            
-            //memcpy(gFrameBuffer[shift] + 2, gFontKeyLock, sizeof(gFontKeyLock));
             UI_PrintStringSmallBold("UNLOCK KEYBOARD", 12, 0, shift);
-            //memcpy(gFrameBuffer[shift] + 120, gFontKeyLock, sizeof(gFontKeyLock));
-
-            /*
-            for (uint8_t i = 12; i < 116; i++)
-            {
-                gFrameBuffer[shift][i] ^= 0xFF;
-            }
-            */
         }
     }
 
@@ -403,20 +340,21 @@ void UI_DisplayPopup(const char *string)
 {
     UI_DisplayClear();
 
-    // for(uint8_t i = 1; i < 5; i++) {
-    //  memset(gFrameBuffer[i]+8, 0x00, 111);
-    // }
+    // Clear the popup interior
+    for(uint8_t i = 1; i < 5; i++) {
+        memset(gFrameBuffer[i]+8, 0x00, 111);
+    }
 
-    // for(uint8_t x = 10; x < 118; x++) {
-    //  UI_DrawPixelBuffer(x, 10, true);
-    //  UI_DrawPixelBuffer(x, 46-9, true);
-    // }
+    // Draw popup border
+    for(uint8_t x = 10; x < 118; x++) {
+        UI_DrawPixelBuffer(gFrameBuffer, x, 10, true);
+        UI_DrawPixelBuffer(gFrameBuffer, x, 37, true);
+    }
+    for(uint8_t y = 11; y < 37; y++) {
+        UI_DrawPixelBuffer(gFrameBuffer, 10, y, true);
+        UI_DrawPixelBuffer(gFrameBuffer, 117, y, true);
+    }
 
-    // for(uint8_t y = 11; y < 37; y++) {
-    //  UI_DrawPixelBuffer(10, y, true);
-    //  UI_DrawPixelBuffer(117, y, true);
-    // }
-    // DrawRectangle(9,9, 118,38, true);
     UI_PrintString(string, 9, 118, 2, 8);
     UI_PrintStringSmallNormal("Press EXIT", 9, 118, 6);
 }

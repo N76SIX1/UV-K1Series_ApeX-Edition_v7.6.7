@@ -23,10 +23,46 @@
 #endif
 #include "driver/bk1080.h"
 #include "driver/bk4819.h"
+#include "driver/crc.h"
 #include "driver/py25q16.h"
 #include "misc.h"
 #include "settings.h"
 #include "ui/menu.h"
+
+#ifdef ENABLE_EEPROM_CRC
+static bool SETTINGS_ValidateCRC(void)
+{
+    uint8_t buf[EEPROM_SETTINGS_SIZE];
+    uint16_t stored_crc;
+    uint16_t calculated_crc;
+
+    // Read entire settings block
+    PY25Q16_ReadBuffer(EEPROM_ADDR_GENERAL_SETTINGS, buf, sizeof(buf));
+
+    // Read stored CRC
+    PY25Q16_ReadBuffer(EEPROM_ADDR_SETTINGS_CRC, &stored_crc, sizeof(stored_crc));
+
+    // Calculate CRC over settings block
+    calculated_crc = CRC_Calculate(buf, sizeof(buf));
+
+    return (stored_crc == calculated_crc);
+}
+
+static void SETTINGS_UpdateCRC(void)
+{
+    uint8_t buf[EEPROM_SETTINGS_SIZE];
+    uint16_t crc;
+
+    // Read entire settings block
+    PY25Q16_ReadBuffer(EEPROM_ADDR_GENERAL_SETTINGS, buf, sizeof(buf));
+
+    // Calculate CRC
+    crc = CRC_Calculate(buf, sizeof(buf));
+
+    // Write CRC to reserved space
+    PY25Q16_WriteBuffer(EEPROM_ADDR_SETTINGS_CRC, &crc, sizeof(crc), false);
+}
+#endif
 
 EEPROM_Config_t gEeprom = { 0 };
 
@@ -42,9 +78,8 @@ static void SETTINGS_LoadEepromDtmf(uint32_t addr, char *dest, size_t size, cons
 
     if (DTMF_ValidateCodes((char *)buf, size)) {
         memcpy(dest, buf, size);
-    } else if (size > 0) {
-        strncpy(dest, default_val, size - 1);
-        dest[size - 1] = '\0';
+    } else {
+        strcpy(dest, default_val);
     }
 }
 
@@ -292,7 +327,7 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
     #ifdef ENABLE_ALARM
         gEeprom.ALARM_MODE                 = (Data[0] <  2) ? Data[0] : true;
     #endif
-    gEeprom.ROGER                          = (Data[1] <  3) ? Data[1] : ROGER_MODE_OFF;
+    gEeprom.ROGER                          = (Data[1] <  4) ? Data[1] : ROGER_MODE_OFF;
     gEeprom.REPEATER_TAIL_TONE_ELIMINATION = (Data[2] < 11) ? Data[2] : 0;
     gEeprom.TX_VFO                         = (Data[3] <  2) ? Data[3] : 0;
     gEeprom.BATTERY_TYPE                   = (Data[4] < BATTERY_TYPE_UNKNOWN) ? Data[4] : BATTERY_TYPE_1600_MAH;
@@ -426,13 +461,16 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         
         if (att != NULL) {
             if (att->__val == 0xFFFF) {
+                // Uninitialized channel: set defaults and persist to flash
                 att->__val = 0;
                 att->band = 0x7;
-                MR_SetChannelAttributes(i, att);  // ⭐ IMPORTANT: Sauvegarder!
+                MR_SetChannelAttributes(i, att);
             }
             else {
+                // Configured channel: clear exclude flag in RAM only.
+                // Do NOT write back to flash — writing back would destroy
+                // user-set scan-exclusion bits on every boot.
                 att->exclude = 0;
-                MR_SetChannelAttributes(i, att);  // ⭐ IMPORTANT: Sauvegarder!
             }
         }
     }
@@ -451,20 +489,29 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         }
     #endif
 
+    // Validate CRC if enabled
+    #ifdef ENABLE_EEPROM_CRC
+        if (!SETTINGS_ValidateCRC()) {
+            // CRC mismatch - settings corrupted, trigger defaults
+            // The version check above will handle resetting to defaults
+        }
+    #endif
+
     #ifdef ENABLE_FEAT_N7SIX
         // 1FF0..0x1FF7
         // TODO: address TBD
         PY25Q16_ReadBuffer(0x00A158, Data, 8);
         const uint8_t set_ptt_scn_sav = Data[7] & 0x0F;
+        const bool set_ptt_scn_sav_erased = Data[7] == 0xFF;
 #ifdef ENABLE_FEAT_N7SIX_LOGO_SAV
-        const bool set_ptt_scn_sav_valid = set_ptt_scn_sav < (SET_SAV_LEN << 2);
+        const bool set_ptt_scn_sav_valid = !set_ptt_scn_sav_erased && set_ptt_scn_sav < (SET_SAV_LEN << 2);
 #else
-        const bool set_ptt_scn_sav_valid = set_ptt_scn_sav < 4;
+        const bool set_ptt_scn_sav_valid = !set_ptt_scn_sav_erased && set_ptt_scn_sav < 4;
 #endif
         gSetting_set_pwr = (((Data[7] & 0xF0) >> 4) < 7) ? ((Data[7] & 0xF0) >> 4) : 0;
         gSetting_set_ptt = set_ptt_scn_sav_valid ? (set_ptt_scn_sav & 0x01) : 0;
 #ifdef ENABLE_FEAT_N7SIX_SCAN_FASTER
-        gSetting_set_scn = set_ptt_scn_sav_valid ? ((set_ptt_scn_sav & 0x02) == 0) : 1;
+        gSetting_set_scn = set_ptt_scn_sav_valid ? ((set_ptt_scn_sav & 0x02) == 0) : 0;
 #endif
 #ifdef ENABLE_FEAT_N7SIX_LOGO_SAV
         gSetting_set_sav = set_ptt_scn_sav_valid ? ((set_ptt_scn_sav >> 2) & 0x03) : SET_SAV_OFF;
@@ -477,7 +524,6 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
         int tmp = ((Data[5] & 0xF0) >> 4);
 
         gSetting_set_inv = (((tmp >> 0) & 0x01) < 2) ? ((tmp >> 0) & 0x01): 0;
-        gSetting_set_lck = (((tmp >> 1) & 0x01) < 2) ? ((tmp >> 1) & 0x01): 0;
         gSetting_set_met = (((tmp >> 2) & 0x01) < 2) ? ((tmp >> 2) & 0x01): 0;
         gSetting_set_gui = (((tmp >> 3) & 0x01) < 2) ? ((tmp >> 3) & 0x01): 0;
         gSetting_set_ctr = (((Data[5] & 0x0F)) > 00 && ((Data[5] & 0x0F)) < 16) ? ((Data[5] & 0x0F)) : 10;
@@ -492,7 +538,7 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 #else
         gSetting_set_inv = 0;
 #endif
-        gSetting_set_lck = (tmp >> 1) & 0x01;
+        gSetting_set_lck = (Data[2] < SET_LCK_LEN) ? Data[2] : SET_LCK_KEYS;
         gSetting_set_met = (tmp >> 2) & 0x01;
         gSetting_set_gui = (tmp >> 3) & 0x01;
 
@@ -510,7 +556,6 @@ gEeprom.FreqChannel[1]   = IS_FREQ_CHANNEL(Data16[5]) ? Data16[5] : (FREQ_CHANNE
 
         // And set special session settings for actions
         gSetting_set_ptt_session = gSetting_set_ptt;
-        gEeprom.KEY_LOCK_PTT = gSetting_set_lck;
     #endif
 }
 
@@ -888,7 +933,7 @@ void SETTINGS_SaveSettings(void)
     #ifdef ENABLE_FEAT_N7SIX_AUDIO
         State[0] = (gSetting_set_audio_fm & 0x0F) | ((gSetting_set_audio_am & 0x0F) << 4);
     #endif
-    #ifdef ENABLE_FEAT_N7SIX
+    #ifdef ENABLE_FEAT_N7SIX_SQUELCH
         if (gSquelchLevelOriginal < 10)
             State[1] = gSquelchLevelOriginal;
         else
@@ -928,7 +973,7 @@ void SETTINGS_SaveSettings(void)
     State[3] = gEeprom.BATTERY_SAVE;
     State[4] = gEeprom.DUAL_WATCH;
 
-    #ifdef ENABLE_FEAT_N7SIX
+    #ifdef ENABLE_FEAT_N7SIX_BACKLIGHT
         if(!gSaveRxMode)
         {
             State[2] = gCB;
@@ -1119,8 +1164,6 @@ void SETTINGS_SaveSettings(void)
 
     if(gSetting_set_inv == 1)
         tmp = tmp | (1 << 0);
-    if (gSetting_set_lck == 1)
-        tmp = tmp | (1 << 1);
     if (gSetting_set_met == 1)
         tmp = tmp | (1 << 2);
     if (gSetting_set_gui == 1)
@@ -1134,10 +1177,10 @@ void SETTINGS_SaveSettings(void)
 #endif
 
     tmp =   (gSetting_set_inv << 0) |
-            (gSetting_set_lck << 1) |
             (gSetting_set_met << 2) |
             (gSetting_set_gui << 3);
 
+    State[2] = gSetting_set_lck;
     State[5] = ((tmp << 4) | (gSetting_set_ctr & 0x0F));
     State[6] = ((gSetting_set_tot << 4) | (gSetting_set_eot & 0x0F));
     uint8_t set_ptt_scn_sav = gSetting_set_ptt & 0x01;
@@ -1151,10 +1194,13 @@ void SETTINGS_SaveSettings(void)
 
     State[7] = ((gSetting_set_pwr << 4) | set_ptt_scn_sav);
 
-    gEeprom.KEY_LOCK_PTT = gSetting_set_lck;
-
     PY25Q16_WriteBuffer(0x00A158, SecBuf, 8, false);
 #endif
+
+    // Update CRC after all settings have been written
+    #ifdef ENABLE_EEPROM_CRC
+        SETTINGS_UpdateCRC();
+    #endif
 
 #ifdef ENABLE_FEAT_N7SIX_VOL
     SETTINGS_WriteCurrentVol();

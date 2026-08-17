@@ -19,6 +19,24 @@
 #include "settings.h"
 #include <assert.h>
 
+// Helper: Clamp frequency to global band limits (F_MIN..F_MAX)
+uint32_t FREQUENCIES_ClampGlobal(uint32_t freq)
+{
+    if (freq < F_MIN) return F_MIN;
+    if (freq > F_MAX) return F_MAX;
+    return freq;
+}
+
+// Helper: Clamp frequency to specific band limits
+uint32_t FREQUENCIES_ClampToBand(uint32_t freq, FREQUENCY_Band_t band)
+{
+    if (freq < frequencyBandTable[band].lower)
+        return frequencyBandTable[band].lower;
+    if (freq > frequencyBandTable[band].upper)
+        return frequencyBandTable[band].upper;
+    return freq;
+}
+
 // the BK4819 has 2 bands it covers, 18MHz ~ 630MHz and 760MHz ~ 1300MHz
 
 #define BX4819_band1_lower 1800000

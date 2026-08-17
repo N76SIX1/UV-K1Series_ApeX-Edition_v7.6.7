@@ -34,6 +34,9 @@
         #include "app/action.h"
         #include "ui/ui.h"
     #endif
+    #ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+        #include "app/rxtx_log.h"
+    #endif
     #ifdef ENABLE_SPECTRUM
         #include "app/spectrum.h"
     #endif
@@ -99,6 +102,10 @@ void Main(void)
 
     SETTINGS_InitEEPROM();
 
+#ifdef ENABLE_FEAT_N7SIX_RXTX_LOG
+    RXTX_LOG_Init();
+#endif
+
     #ifdef ENABLE_FEAT_N7SIX
         gDW = gEeprom.DUAL_WATCH;
         gCB = gEeprom.CROSS_BAND_RX_TX;
@@ -132,15 +139,6 @@ void Main(void)
         SETTINGS_SaveSettings();
     }
 
-    /*
-    if(gEeprom.MENU_LOCK == true) // Force Main Only
-    {
-        gEeprom.DUAL_WATCH = 0;
-        gEeprom.CROSS_BAND_RX_TX = 0;
-        //gFlagReconfigureVfos = true;
-        //gUpdateStatus        = true;
-    }
-    */
 #endif
 
 #ifdef ENABLE_FEAT_N7SIX_RESCUE_OPS
@@ -244,8 +242,6 @@ void Main(void)
 #endif
 
         BOOT_ProcessMode(BootMode);
-
-        // GPIO_ClearBit(&GPIOA->DATA, GPIOA_PIN_VOICE_0);
 
         gUpdateStatus = true;
 

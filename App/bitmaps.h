@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+/** @brief Small bitmap/font data used by the UI. */
 extern const uint8_t gFontPowerSave[2][6];
 extern const uint8_t gFontPttOnePush[2][6];
 extern const uint8_t gFontPttClassic[2][6];
@@ -23,6 +24,7 @@ extern const uint8_t gFontDWR[3][6];
 #endif
 extern const uint8_t gFontHold[2][5];
 
+/** @brief Battery level icon bitmaps. */
 extern const uint8_t BITMAP_BatteryLevel[2];
 extern const uint8_t BITMAP_BatteryLevel1[17];
 extern const uint8_t BITMAP_USB_C[9];
@@ -36,6 +38,7 @@ extern const uint8_t BITMAP_NotReady[7];
     extern const uint8_t gFontVox[2][6];
 #endif
 
+/** @brief VFO state indicator bitmaps. */
 extern const uint8_t BITMAP_VFO_Default[7];
 extern const uint8_t BITMAP_VFO_NotDefault[7];
 extern const uint8_t BITMAP_VFO_Empty[7];

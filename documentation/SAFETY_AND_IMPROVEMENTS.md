@@ -1,8 +1,52 @@
 # Code Safety Review & Improvement Recommendations
 
-> **Firmware:** UV-K1Series ApeX-Edition v7.6.8  
+> **Firmware:** UV-K1Series ApeX-Edition v7.6.0/7.6.9D
 > **Date:** 2026-06-26  
-> **Reviewer:** N7SIX
+> **Reviewer:** N7SIX  
+> **Update (2026-08-01):** Implementation status added. See "FIX STATUS" sections.  
+> **Update (2026-08-06):** v7.6.9D changes documented below.
+>
+> **Update (2026-08-08):** v7.6.9F changes documented below.
+
+---
+
+## v7.6.9D Updates (2026-08-06)
+
+### Build System
+- **Stock/NOGIT variant removed** — repository now builds exclusively as ApeX Edition
+- **All working ApeX features restored** — charging, CTCSS tail phase shift, charge level display, NOAA, alarm, DTMF calling
+- **Conflicting features disabled** — `ENABLE_REGA`, `ENABLE_EXTRA_UART_CMD`
+
+### Performance
+- **K5Viewer stuttering** — update interval reduced to 2s to minimize ~424ms UART blocking
+- **Audio bar smoothness** — complete overhaul of `UI_DisplayAudioBar()`:
+  - Update rate 150ms → 50ms
+  - Symmetric smoothing added
+  - Partial line clear reduces flicker
+  - Line-only blit replaces full-screen blit
+  - TX warm-up period eliminates initial peak spike from BK4819 DSP settling
+
+### BUILD_ID
+- **Verified** BUILD_ID is a Unix timestamp in hex (not a git hash) when no `.git` directory exists
+
+## v7.6.9F Updates (2026-08-08)
+
+### Code Quality & Maintenance
+- **`misc.h` refactor** — split into scoped modules under `App/globals/` for better navigation and maintainability
+- **Include order cleanup** — `App/frequencies.c` normalized; duplicate mid-file includes removed
+- **Missing API declarations** — exposed `FREQUENCIES_ClampGlobal()` and `FREQUENCIES_ClampToBand()` in `App/frequencies.h`
+- **Doxygen documentation** — added `@brief` comments to core public headers: `frequencies.h`, `dcs.h`, `radio.h`, `functions.h`, `am_fix.h`, `audio.h`, `scheduler.h`, `bitmaps.h`, `font.h`, `board.h`, `version.h`
+- **EEPROM struct annotation** — marked reserved/legacy fields in `EEPROM_Config_t` to preserve layout intent
+
+### Testing & CI
+- **Host-side unit tests** — added `tests/` with coverage for `frequencies.c`, `dcs.c`, and `crc.c`
+- **Static-analysis CI helper** — added `tools/static-analysis/run_static_analysis.sh` and CMake target `static-analysis`
+- **GitHub Actions CI** — added `.github/workflows/ci.yml` to run build, tests, and static analysis on push/PR
+
+### Bug Fixes
+- **TX red LED indicator** — restored by correcting `UI_MAIN_SetRxLed()` LED ownership during transmit
+- **Repeater Tail Tone Elimination (RTTE) Power Amplifier Timing** — fixed critical timing issue where PA was disabled before RTTE countdown, preventing tail tone transmission to repeaters. Modified `APP_HandleEndTransmission()` to delay PA shutdown until after RTTE countdown completes, ensuring proper repeater operation.
+- **EEPROM/Calibration:** No impact.
 
 ---
 

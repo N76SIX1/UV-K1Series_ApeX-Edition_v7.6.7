@@ -261,11 +261,11 @@ This repository supports automatic restore points that capture your source state
 - You can safely delete old restore points by removing their directories under `archive/builds/`.
 - The current `archive/` folder may already contain release binaries; these are separate from build restore points.
 
-## Compiling and Building from Docker
+## Building
 
 This project provides a Docker-based build system to compile the ApeX firmware for the UV-K1 and UV-K5 V3. Everything is handled through the `compile-with-docker.sh` helper script.
 
-The documented build output is generated inside `build/ApeX`, using the CMake presets defined in `CMakePresets.json`.
+The firmware is built as a single unified variant with all features enabled.
 
 ### Prerequisites
 
@@ -292,38 +292,25 @@ chmod +x ./compile-with-docker.sh
 Then build with:
 
 ```bash
-./compile-with-docker.sh ApeX [extra CMake options]
-```
-
-### Documented Preset
-
-- **ApeX**
-
-### Examples
-
-Build ApeX:
-
-```bash
 ./compile-with-docker.sh ApeX
 ```
 
-### Passing Additional CMake Options
+### Build Preset
 
-You can pass extra configuration options after the preset name.  
-These are forwarded directly to `cmake --preset` inside the container.
+- **ApeX** - Full-featured firmware with all N7SIX mods enabled
 
-Examples:
+### Build Output
 
-```bash
-./compile-with-docker.sh ApeX -DENABLE_SPECTRUM=ON
-./compile-with-docker.sh ApeX -DENABLE_FEAT_N7SIX_GAME=ON -DENABLE_NOAA=ON
-./compile-with-docker.sh ApeX -DSQL_TONE=600
-```
+The compiled firmware is generated in `build/ApeX/` with the following files:
+- `n7six.ApeX-k1.v7.6.9B.elf` - ELF binary (for debugging)
+- `n7six.ApeX-k1.v7.6.9B.bin` - Raw binary (for flashing)
+- `n7six.ApeX-k1.v7.6.9B.hex` - Intel HEX format (for flashing)
 
 ### Notes
 
 - The first run may take a few minutes while Docker builds the base image.
 - Each build runs inside Docker, so your host environment remains clean.
+- The firmware package name follows the format: `n7six.ApeX-k1.<version>`
 
 ## Flashing the Firmware with UVTools2
 

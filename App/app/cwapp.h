@@ -27,20 +27,8 @@
 extern "C" {
 #endif
 
-// CW application states
-typedef enum {
-    CW_APP_INACTIVE = 0,
-    CW_APP_TRANSMITTING,
-    CW_APP_SUSPENDED
-} CW_AppState_t;
-
-// CW action codes returned by the keyer/playback engine
-typedef enum {
-    CW_ACTION_NONE = 0,
-    CW_ACTION_CARRIER_ON,
-    CW_ACTION_CARRIER_OFF,
-    CW_ACTION_CARRIER_HOLD_ON
-} CW_Action_t;
+// CW application states (defined in cw.h)
+// CW action codes returned by the keyer/playback engine (defined in cw.h)
 
 // Initialize CW application state
 void CW_AppInit(void);

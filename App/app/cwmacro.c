@@ -274,6 +274,10 @@ bool CW_GetMorseForChar(char ch, uint8_t *pattern, uint8_t *length)
     if (pattern == NULL || length == NULL)
         return false;
 
+    // Normalize to uppercase since MORSE_TABLE uses uppercase only
+    if (ch >= 'a' && ch <= 'z')
+        ch = (char)(ch - 'a' + 'A');
+
     for (unsigned int i = 0; i < MORSE_TABLE_SIZE; i++) {
         if (MORSE_TABLE[i].ch == ch) {
             *pattern = MORSE_TABLE[i].pattern;

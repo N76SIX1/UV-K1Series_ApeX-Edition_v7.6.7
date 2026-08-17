@@ -20,11 +20,20 @@
 #include <stdint.h>
 
 
+/** @brief Large ASCII font bitmap table. */
 extern const uint8_t gFontBig[95 - 1][16 - 2];
+
+/** @brief Large digit font bitmap table. */
 extern const uint8_t gFontBigDigits[11][26 - 6];
+
+/** @brief 3x5 compact font bitmap table. */
 extern const uint8_t gFont3x5[96][3];
+
+/** @brief Small ASCII font bitmap table. */
 extern const uint8_t gFontSmall[95 - 1][6];
+
 #ifdef ENABLE_SMALL_BOLD
+    /** @brief Small bold ASCII font bitmap table. */
     extern const uint8_t gFontSmallBold[95 - 1][6];
 #endif
 

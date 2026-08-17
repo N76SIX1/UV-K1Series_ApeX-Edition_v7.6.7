@@ -60,25 +60,18 @@ void CW_EndTxNow(void)
 // ---------------------------------------------------------------------------
 void CW_AppUpdate(void)
 {
-    if (gCW_State != CW_SENDING)
+    // Typed-message playback owns the TX path when active.
+    // (Kept so this FSM never runs concurrently with the typed-message
+    //  state machine that drives CW_TxStateMachine.)
+    if (gCW_PlaybackActive)
         return;
 
     CW_Action_t action;
-    if (gCW_PlaybackActive)
-    {
-        action = CW_PlaybackHandleState();
-    }
-    else
-    {
-        // Keyer/paddle TX (CW_TxStateMachine handles RF for typed-message only).
-        // Run keyer FSM here for paddle input; it will fight with typed-message TX,
-        // but typed-message sets gCW_PlaybackActive so this path only runs for keyer.
-        #ifdef ENABLE_FEAT_N7SIX_CW
-        action = CW_HandleState();
-        #else
-        action = CW_ACTION_NONE;
-        #endif
-    }
+    #ifdef ENABLE_FEAT_N7SIX_CW
+    action = CW_HandleState();
+    #else
+    action = CW_ACTION_NONE;
+    #endif
 
     // ---- RF transmit path ----
     switch (action)
@@ -94,12 +87,17 @@ void CW_AppUpdate(void)
                 SYSTEM_DelayMs(20);
                 RADIO_PrepareTX();
                 gCW_AppState = CW_APP_TRANSMITTING;
+                // The internal keyer now owns the TX path. Transition the CW
+                // state so CW_TimeSlice10ms() dispatches subsequent ticks to
+                // CW_AppUpdate() (the keyer FSM) instead of the RX decoder.
+                gCW_State = CW_SENDING;
             }
             else if (gCW_AppState == CW_APP_SUSPENDED)
             {
                 gCW_AppState = CW_APP_TRANSMITTING;
                 gCW_SuspendCounter_1ms = 0;
             }
+            BK4819_TransmitTone(true, gCW_ToneFreq);
         break;
 
         case CW_ACTION_CARRIER_OFF:
@@ -120,6 +118,7 @@ void CW_AppUpdate(void)
             if (gCW_AppState == CW_APP_SUSPENDED)
                 gCW_AppState = CW_APP_TRANSMITTING;
             gCW_SuspendCounter_1ms = gGlobalSysTickCounter;
+            BK4819_TransmitTone(true, gCW_ToneFreq);
         break;
 
         case CW_ACTION_NONE:
@@ -137,7 +136,7 @@ void CW_AppUpdate(void)
     if (gCW_AppState == CW_APP_SUSPENDED)
     {
         uint16_t elapsed = (uint16_t)(gGlobalSysTickCounter - gCW_SuspendCounter_1ms);
-        if (elapsed >= CW_SUSPEND_TIMEOUT_MS)
+        if (elapsed >= (CW_SUSPEND_TIMEOUT_MS / 10))
         {
             gCW_SuspendCounter_1ms = 0;
             gCW_TxDisplayHoldoff_10ms = CW_TX_DISPLAY_HOLDOFF_10MS;

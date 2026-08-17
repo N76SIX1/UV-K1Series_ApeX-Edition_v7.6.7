@@ -95,7 +95,8 @@ void CW_StartRecording(uint8_t macroIndex);
 void CW_StopRecording(void);
 
 // TX character display buffer (for showing what's being transmitted)
-#define CW_TX_DISPLAY_SIZE 16
+// Matches CW_CHARS_PER_TX_LINE capacity to prevent off-by-one truncation
+#define CW_TX_DISPLAY_SIZE 17
 extern char gCW_TX_Display[CW_TX_DISPLAY_SIZE];
 extern uint8_t gCW_TX_DisplayIndex;
 extern bool gCW_TX_DisplayUpdated;  // Flag: new data needs to be displayed

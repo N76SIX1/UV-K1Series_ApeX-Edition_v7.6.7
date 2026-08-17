@@ -24,8 +24,7 @@
 typedef enum {
     CW_IDLE = 0,
     CW_COMPOSING,
-    CW_SENDING,
-    CW_RX_DECODE
+    CW_SENDING
 } CW_State_t;
 
 // CW application states (NR7Y TX state machine)
@@ -66,9 +65,9 @@ typedef enum {
 #define CW_TONE_FREQ     800
 
 // Default RSSI threshold for CW RX detection (dBm)
-// -120 dBm is maximally sensitive for testing. After confirming reception
-// works, increase this value (e.g. -110) to reject noise if needed.
-#define CW_RX_RSSI_THRESHOLD_DEFAULT  (-120)
+// Set slightly above typical noise floor to avoid false triggers from
+// ambient noise, but still sensitive enough for real CW signals.
+#define CW_RX_RSSI_THRESHOLD_DEFAULT  (-105)
 
 // Key press tick reset timeout (ms). Used to clear multi-tap key state.
 #define CW_KEY_TICK_RESET_MS   800

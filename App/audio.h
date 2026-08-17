@@ -50,13 +50,17 @@ typedef enum BEEP_Type_t BEEP_Type_t;
 
 extern BEEP_Type_t       gBeepToPlay;
 
+/** @brief Play a system beep tone. */
 void AUDIO_PlayBeep(BEEP_Type_t Beep);
 
+/** @brief Enable the radio audio path. */
 #define AUDIO_AudioPathOn() GPIO_EnableAudioPath()
 
+/** @brief Disable the radio audio path. */
 #define AUDIO_AudioPathOff() GPIO_DisableAudioPath()
 
 #ifdef ENABLE_VOICE
+    /** @brief Voice prompt identifiers. */
     typedef enum VOICE_ID_t  VOICE_ID_t;
 
     enum
@@ -65,6 +69,7 @@ void AUDIO_PlayBeep(BEEP_Type_t Beep);
         VOICE_ID_ENG_BASE = 0x60U,
     };
 
+    /** @brief Voice prompt IDs spoken by the voice synthesiser. */
     enum VOICE_ID_t
     {
         VOICE_ID_0                             = 0x00U,
@@ -153,10 +158,17 @@ void AUDIO_PlayBeep(BEEP_Type_t Beep);
     extern volatile uint16_t gCountdownToPlayNextVoice_10ms;
     extern volatile bool     gFlagPlayQueuedVoice;
     extern VOICE_ID_t        gAnotherVoiceID;
-    
+
+    /** @brief Play a single voice prompt immediately. */
     void    AUDIO_PlaySingleVoice(bool bFlag);
+
+    /** @brief Queue a voice prompt by ring buffer index. */
     void    AUDIO_SetVoiceID(uint8_t Index, VOICE_ID_t VoiceID);
+
+    /** @brief Convert a numeric value to voice prompt digits and queue them. */
     uint8_t AUDIO_SetDigitVoice(uint8_t Index, uint16_t Value);
+
+    /** @brief Play the next queued voice prompt. */
     void    AUDIO_PlayQueuedVoice(void);
 #endif
 

@@ -33,6 +33,7 @@ target_sources(App INTERFACE
     font.c
     frequencies.c
     functions.c
+    mdc1200.c
     helper/battery.c
     helper/boot.c
     misc.c
@@ -65,16 +66,14 @@ endmacro()
 
 # compile options (see README.md for descriptions)
 
-if(ENABLE_FEAT_N7SIX)
-    target_compile_definitions(App INTERFACE 
-        "AUTHOR_STRING_1=\"${AUTHOR_STRING_1}\""
-        "AUTHOR_STRING_2=\"${AUTHOR_STRING_2}\""
-        "VERSION_STRING_1=\"${VERSION_STRING_1}\""
-        "VERSION_STRING_2=\"${VERSION_STRING_2}\""
-        "EDITION_STRING=\"${EDITION_STRING}\""
-        ALERT_TOT=10
-    )
-endif()
+target_compile_definitions(App INTERFACE 
+    "AUTHOR_STRING_1=\"${AUTHOR_STRING_1}\""
+    "AUTHOR_STRING_2=\"${AUTHOR_STRING_2}\""
+    "VERSION_STRING_1=\"${VERSION_STRING_1}\""
+    "VERSION_STRING_2=\"${VERSION_STRING_2}\""
+    "EDITION_STRING=\"${EDITION_STRING}\""
+    ALERT_TOT=10
+)
 
 target_compile_definitions(App INTERFACE 
     "AUTHOR_STRING=\"${AUTHOR_STRING}\""
@@ -82,12 +81,15 @@ target_compile_definitions(App INTERFACE
     "BUILD_COMMIT=\"${BUILD_COMMIT}\""
 )
 
+# EEPROM integrity: CRC-16 checksum for power-loss protection
+option(ENABLE_EEPROM_CRC "Enable CRC-16 checksum for EEPROM settings integrity" ON)
+
 if(NOT SQL_TONE)
     set(SQL_TONE 550) # For SA818, use 600 and python3 sa818.py --port /dev/ttyS2 radio --frequency 434.975 --ctcss 71.9 --tail Open
 endif()
 target_compile_definitions(App INTERFACE SQL_TONE=${SQL_TONE})
 
-if(ENABLE_AIRCOPY OR ENABLE_UART OR ENABLE_USB)
+if(ENABLE_AIRCOPY OR ENABLE_UART OR ENABLE_USB OR ENABLE_EEPROM_CRC)
     target_sources(App INTERFACE 
         driver/crc.c
         driver/eeprom_compat.c
@@ -229,6 +231,12 @@ enable_feature(ENABLE_FEAT_N7SIX_LOGO_SAV)
 if(ENABLE_FEAT_N7SIX_LOGO_SAV AND NOT ENABLE_FEAT_N7SIX_LOGO)
     message(FATAL_ERROR "ENABLE_FEAT_N7SIX_LOGO_SAV requires ENABLE_FEAT_N7SIX_LOGO.")
 endif()
+
+enable_feature(ENABLE_FEAT_N7SIX_RXTX_LOG
+    app/rxtx_log.c
+)
+enable_feature(ENABLE_FEAT_N7SIX_RXTX_LOG_K5VIEWER)
+enable_feature(ENABLE_FEAT_N7SIX_K5VIEWER)
 
 # ---- DEBUGGING ----
 

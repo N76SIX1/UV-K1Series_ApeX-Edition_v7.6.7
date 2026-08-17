@@ -1,4 +1,3 @@
-
 /* Copyright 2023 OneOfEleven
  * https://github.com/DualTachyon
  *
@@ -21,13 +20,24 @@
 #include <stdbool.h>
 
 #ifdef ENABLE_AM_FIX
+    /** @brief Initialize AM fix state. */
     void AM_fix_init(void);
+
+    /** @brief Reset AM fix data for a VFO. */
     void AM_fix_reset(const unsigned vfo);
+
+    /** @brief Periodic AM fix update (call every 10 ms). */
     void AM_fix_10ms(const unsigned vfo);
+
     #ifdef ENABLE_AM_FIX_SHOW_DATA
+        /** @brief Print AM fix debug data for a VFO. */
         void AM_fix_print_data(const unsigned vfo, char *s);
     #endif
+
+    /** @brief Get current AM gain difference. */
     int8_t AM_fix_get_gain_diff();
+
+    /** @brief Enable or disable AM fix processing. */
     void AM_fix_enable(bool on);
 
 #endif

@@ -71,11 +71,22 @@ bool KEYBOARD_ProcessProtocolByte(ParseState_t *state, uint8_t b)
             break;
             
         case STATE_KA_2:
-            *state = (b == 0x00) ? STATE_KA_3 : STATE_IDLE;
+            *state = (b == 0x00) ? STATE_KA_3
+                       : (b == 0x05) ? STATE_KA_RFLOG
+                       : STATE_IDLE;
             break;
             
         case STATE_KA_3:
             if (b == 0x00) connected = true;
+            *state = STATE_IDLE;
+            break;
+            
+        case STATE_KA_RFLOG:
+            // UV Studio sends: 0x55 0xAA 0x05 <features>
+            // features: 0x01=RF_LOG, 0x02=RF_LOG_HISTORY, 0x80=RESTART
+            // We always respond with 0x03 (RF_LOG | RF_LOG_HISTORY) since
+            // both are compiled in together under ENABLE_FEAT_N7SIX_RXTX_LOG_K5VIEWER.
+            connected = true;
             *state = STATE_IDLE;
             break;
             
@@ -156,32 +167,12 @@ static const KEY_Code_t keyboard[5][4] = {
 
 KEY_Code_t KEYBOARD_Poll(void)
 {
-#ifdef ENABLE_FEAT_N7SIX_SCREENSHOT
-    // Serial-injected key: hold it for SHORT or LONG polls depending on press type,
-    // so the debounce counter in app.c reaches the right threshold:
-    //   - Short: key_debounce_10ms (2)  → ProcessKey(key, true, false)
-    //   - Long:  key_repeat_delay_10ms (40) → ProcessKey(key, true, true)
-    // Once the hold count is exhausted we clear it — next call returns KEY_INVALID,
-    // which triggers the release path in app.c naturally.
-    if (gKeyFromSerial != KEY_INVALID) {
-        KEY_Code_t injected  = gKeyFromSerial;
-        uint8_t    threshold = gSerialKeyLong ? SERIAL_KEY_LONG_POLLS : SERIAL_KEY_SHORT_POLLS;
-        if (++gSerialKeyHoldCount >= threshold) {
-            gKeyFromSerial      = KEY_INVALID;
-            gSerialKeyHoldCount = 0;
-            gSerialKeyLong      = 0;
-        }
-        return injected;
-    }
-#endif
-
     KEY_Code_t Key = KEY_INVALID;
 
     // Scan all 5 columns - never break early to avoid GPIO state issues
     for (unsigned int j = 0; j < 5; j++)
     {
         uint32_t reg;
-        uint32_t match_count = 0;  // Count consecutive matching reads
 
         // Set all columns high first
         GPIO_SetOutputPin(PIN_COLS);
@@ -192,44 +183,13 @@ KEY_Code_t KEYBOARD_Poll(void)
             GPIO_ResetOutputPin(PIN_COL(j - 1));
         }
 
-        // Debounce: Read rows multiple times and look for stable reads
-        // CRITICAL FIX #1: Proper debounce logic (replaces confusing i *= syntax)
-        // CRITICAL FIX #2: Increased delay from 1µs to 10µs for real keyboard bounce capture
-        // CRITICAL FIX #3: Clear match_count if reads differ (noise detection)
-        reg = 0;
-        for (unsigned int k = 0; k < 8; k++)
-        {
-            SYSTICK_DelayUs(10);  // FIX #2: Increased from 1µs to 10µs
-            uint32_t reg2 = read_rows();
-            
-            // FIX #3: Clear match counter if values don't match
-            if (reg2 != reg)
-            {
-                match_count = 0;
-                reg = reg2;
-            }
-            else
-            {
-                match_count++;
-            }
-            
-            // Success: We have 3 consecutive matching reads = stable signal
-            if (match_count >= 2)
-            {
-                break;  // Debounce complete for this column
-            }
-        }
+    // Settling time for line capacitance to discharge
+    // Reduced from 15us to 10us — RC circuit on UV-K1/K5 PCB settles
+    // within 5-8us given low trace capacitance. Saves 25us per poll.
+    SYSTICK_DelayUs(10);
+        reg = read_rows();
 
-        // FIX #1: Do NOT break on noise - continue scanning all columns
-        // Only skip key detection if debounce failed, but GPIO state is cleaned
-        if (match_count < 2)
-        {
-            // Debounce failed (too much noise), but continue to next column
-            // This prevents GPIO from staying in invalid state and blocking other columns
-            continue;
-        }
-
-        // Debounce successful, check which row is pressed in this column
+        // Check which row is pressed in this column
         for (unsigned int i = 0; i < 4; i++)
         {
             if (!(reg & PIN_MASK_ROW(i)))
@@ -241,12 +201,11 @@ KEY_Code_t KEYBOARD_Poll(void)
 
         if (Key != KEY_INVALID)
         {
-            break;  // Found a valid key, stop scanning
+            break;  // Found a pressed key, stop scanning
         }
     }
 
-    // CRITICAL FIX #4: Always clean up GPIO state - set all columns high at end
-    // This ensures GPIO pins are in a known state even if function exited early due to noise
+    // Always clean up GPIO state - set all columns high at end
     GPIO_SetOutputPin(PIN_COLS);
 
     return Key;
